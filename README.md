@@ -13,7 +13,7 @@
 
 ## Highlights
 
-- **20 local entities (19 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), rolling 120 s HRV (`RMSSD ms`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, BLE RSSI (diagnostic), and **Silent Wrist Haptic Vibration** (`button`).
+- **20 local entities (18 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
 - **Two flexible operating modes:**
   1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 20 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and leave `auth_key` blank — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
@@ -52,7 +52,7 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
 | Entity | Type | Unit / Class | Mode | Description |
 |---|---|---|---|---|
 | `Heart Rate` | `sensor` | `bpm` | Both | Live 1 Hz `0x2A37` stream or `0x4C` 1-second internal buffer |
-| `HRV (RMSSD)` | `sensor` | `ms` | Both | Rolling 120 s RMSSD across valid `0x2A37` RR-intervals (when broadcast) |
+| `HRV (RMSSD)` | `sensor` | `ms` | Both | Rolling 120 s RMSSD across `0x2A37` RR-intervals (disabled by default; `FW 3.3.6.5` sends BPM-only `0x2A37`) |
 | `Battery` | `sensor` | `%` (`battery`) | Both | Live battery percentage (`0x2A19` / `0x0029`) |
 | `In Bluetooth Range` | `binary_sensor` | `connectivity` | Both | Passive BLE presence across local adapters & ESPHome proxies |
 | `Signal Strength` | `sensor` | `dBm` | Both | Passive BLE RSSI (diagnostic, disabled by default) |

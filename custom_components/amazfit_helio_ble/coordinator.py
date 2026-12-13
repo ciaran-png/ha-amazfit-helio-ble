@@ -251,7 +251,12 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 pass
         if updated:
             dev_reg = dr.async_get(self.hass)
-            device = dev_reg.async_get_device(identifiers={(DOMAIN, self.address)})
+            if hasattr(dev_reg, "async_get_device_by_identifier"):
+                device = dev_reg.async_get_device_by_identifier(
+                    (DOMAIN, self.address), self.entry.entry_id
+                )
+            else:
+                device = dev_reg.async_get_device(identifiers={(DOMAIN, self.address)})
             if device is not None:
                 dev_reg.async_update_device(
                     device.id,
@@ -319,28 +324,46 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 self._4b_expected_cmd = None
 
             if done_hdr is not None and len(done_hdr) >= 7 and done_hdr[:3] == b"\x10\x02\x01":
+                # Allow separate GATT notify socket/proxy pipes on 00000005 to finish draining
+                await asyncio.sleep(0.05)
                 expected_crc = struct.unpack_from("<I", done_hdr, 3)[0]
                 assembled = bytearray()
                 seq_ok = True
-                for idx_p, pkt in enumerate(self._4b_packets):
-                    if not pkt or pkt[0] != (idx_p & 0xFF):
+                expected_seq = 0
+                prev_pkt: bytes | None = None
+                for pkt in self._4b_packets:
+                    if not pkt:
                         seq_ok = False
                         break
+                    if prev_pkt is not None and pkt == prev_pkt:
+                        continue
+                    prev_pkt = pkt
+                    if pkt[0] != (expected_seq & 0xFF):
+                        seq_ok = False
+                        break
+                    expected_seq += 1
                     assembled.extend(pkt[1:])
-                if seq_ok:
+                if seq_ok and expected_seq > 0:
                     raw_stream = bytes(assembled)
                     actual_crc = zlib.crc32(raw_stream) & 0xFFFFFFFF
                     if actual_crc == expected_crc:
                         body = raw_stream
                     else:
                         _LOGGER.debug(
-                            "0x4B dtype=0x%02X CRC mismatch (expected 0x%08X, got 0x%08X); discarding",
+                            "0x4B dtype=0x%02X CRC mismatch (expected 0x%08X, got 0x%08X, bytes=%d); discarding",
                             dtype,
                             expected_crc,
                             actual_crc,
+                            len(raw_stream),
                         )
                 else:
-                    _LOGGER.debug("0x4B dtype=0x%02X dropped notification detected; discarding", dtype)
+                    _LOGGER.debug(
+                        "0x4B dtype=0x%02X sequence mismatch (units=%d, pkts=%d, seqs=%s); discarding",
+                        dtype,
+                        declared_units,
+                        len(self._4b_packets),
+                        [p[0] for p in self._4b_packets[:12] if p],
+                    )
 
         self._4b_expected_cmd = 0x03
         self._4b_event.clear()
@@ -486,9 +509,16 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             except Exception as err:
                 _LOGGER.debug("Helio chunk callback error: %s", err)
 
-        await client.start_notify(UUID_CHAR_CHUNKED_READ, _on_chunk)
+        # Use BlueZ AcquireNotify (use_start_notify=False) on Linux so rapid back-to-back
+        # 0x0005 / 0x0017 notifications stream over a dedicated socket FD instead of getting
+        # coalesced by bluetoothd D-Bus PropertiesChanged("Value").
         await client.start_notify(
-            UUID_CHAR_ACTIVITY_DATA, lambda _, b: self._4b_packets.append(bytes(b))
+            UUID_CHAR_CHUNKED_READ, _on_chunk, bluez={"use_start_notify": False}
+        )
+        await client.start_notify(
+            UUID_CHAR_ACTIVITY_DATA,
+            lambda _, b: self._4b_packets.append(bytes(b)),
+            bluez={"use_start_notify": False},
         )
         await self._send_zepp(client, codec, ENDPOINT_AUTH, auth.build_step1_pubkey_cmd(), encrypt=False)
         await asyncio.wait_for(auth_done.wait(), timeout=10.0)
@@ -538,16 +568,24 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         if self._stopping:
             return self.state
 
-        if self.state.continuous_hr_enabled and self._active_client and self._active_client.is_connected:
-            if self._active_codec is not None and self._auth_key is not None:
-                try:
-                    await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_BATTERY, b"\x03")
-                    await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_STEPS, b"\x03")
-                    await self._poll_extended_zepp_metrics(self._active_client, self._active_codec)
-                except ConfigEntryAuthFailed:
-                    raise
-                except Exception as err:
-                    _LOGGER.debug("Periodic refresh on active stream failed: %s", err)
+        if self.state.continuous_hr_enabled:
+            self._ensure_stream_task()
+            # If the background stream is still establishing its initial session, wait briefly
+            # rather than opening a competing second BLE connection (which triggers 0x0082 0x26).
+            for _ in range(48):
+                if self._stopping or (self._active_client and self._active_client.is_connected):
+                    break
+                await asyncio.sleep(0.25)
+            if self._active_client and self._active_client.is_connected:
+                if self._active_codec is not None and self._auth_key is not None:
+                    try:
+                        await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_BATTERY, b"\x03")
+                        await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_STEPS, b"\x03")
+                        await self._poll_extended_zepp_metrics(self._active_client, self._active_codec)
+                    except ConfigEntryAuthFailed:
+                        raise
+                    except Exception as err:
+                        _LOGGER.debug("Periodic refresh on active stream failed: %s", err)
             return self.state
 
         ble_device = self._get_ble_device()
@@ -555,7 +593,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             return self.state
 
         async with self._lock:
-            if self._stopping:
+            if self._stopping or (self._active_client and self._active_client.is_connected):
                 return self.state
             client: BleakClient | None = None
             try:
@@ -572,7 +610,11 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 if self._auth_key is not None:
                     await self._setup_zepp_session(client, full_poll=True)
                 else:
-                    await client.start_notify(UUID_CHAR_HEART_RATE_MEAS, self._on_hr_char)
+                    await client.start_notify(
+                        UUID_CHAR_HEART_RATE_MEAS,
+                        self._on_hr_char,
+                        bluez={"use_start_notify": False},
+                    )
                     await asyncio.sleep(4.0)
             except ConfigEntryAuthFailed:
                 raise
@@ -639,7 +681,11 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         codec = await self._setup_zepp_session(client, full_poll=True)
                         self._active_codec = codec
 
-                    await client.start_notify(UUID_CHAR_HEART_RATE_MEAS, self._on_hr_char)
+                    await client.start_notify(
+                        UUID_CHAR_HEART_RATE_MEAS,
+                        self._on_hr_char,
+                        bluez={"use_start_notify": False},
+                    )
                     if codec is not None:
                         await self._send_zepp(client, codec, ENDPOINT_HEART_RATE, b"\x04\x01")
                     backoff_s = 5.0

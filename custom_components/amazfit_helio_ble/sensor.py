@@ -49,6 +49,7 @@ SENSORS: tuple[HelioSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTime.MILLISECONDS,
         icon="mdi:waveform",
         state_class=SensorStateClass.MEASUREMENT,
+        entity_registry_enabled_default=False,
         value_fn=lambda s: s.hrv_rmssd_ms,
     ),
     HelioSensorDescription(

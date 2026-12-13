@@ -210,11 +210,21 @@ def test_parsers_and_hardening_guards() -> None:
     assert parse_exertion_summary_0022(bytes(ex_105)) is None
 
     # Minute records & unknown category fallback -> "unknown" enum option
-    mins = parse_minute_records_01(bytes.fromhex("760000ff05000000705a0d65050300009910005505030000"))
-    assert len(mins) == 3
+    mins = parse_minute_records_01(
+        bytes.fromhex(
+            "760000ff05000000"  # charging_off_wrist
+            "705a0d6505030000"  # active (moving)
+            "7000006005070000"  # resting_awake (cat 0x70, intensity=0, steps=0)
+            "530000ff05000000"  # unworn (low nibble 0x03)
+            "9910005505030000"  # unknown category fallback
+        )
+    )
+    assert len(mins) == 5
     assert mins[0].worn_on_wrist is False and mins[0].activity_state == "charging_off_wrist"
     assert mins[1].worn_on_wrist is True and mins[1].activity_state == "active"
-    assert mins[2].activity_state == "unknown"
+    assert mins[2].worn_on_wrist is True and mins[2].activity_state == "resting_awake"
+    assert mins[3].worn_on_wrist is False and mins[3].activity_state == "unworn"
+    assert mins[4].activity_state == "unknown"
 
     assert parse_latest_stress_13(bytes.fromhex("ffffffff36ff")) == 54
 

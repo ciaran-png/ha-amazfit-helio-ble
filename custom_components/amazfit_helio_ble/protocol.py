@@ -681,19 +681,24 @@ class HelioMinuteSample:
     heart_rate_bpm: int | None
 
 
-def classify_minute_category(cat: int, hr_byte: int) -> tuple[str, bool]:
-    if cat == 0x76:
+def classify_minute_category(
+    cat: int, hr_byte: int, intensity: int = 0, steps_m: int = 0
+) -> tuple[str, bool]:
+    low_nib = cat & 0x0F
+    if low_nib == 0x06:
         return "charging_off_wrist", False
-    if cat == 0x73:
+    if low_nib == 0x03:
         return "unworn", False
-    if cat == 0x70:
-        return "active", True
-    if cat in (0x50, 0x60):
-        return "resting_awake", True
     if cat in (0x10, 0x20, 0x30, 0x40):
         return "sleeping", True
     if hr_byte in (0x00, 0xFF):
         return "unworn", False
+    if cat == 0x70:
+        if intensity == 0 and steps_m == 0:
+            return "resting_awake", True
+        return "active", True
+    if cat in (0x50, 0x60):
+        return "resting_awake", True
     return "unknown", True
 
 
@@ -703,7 +708,7 @@ def parse_minute_records_01(stream_bytes: bytes) -> list[HelioMinuteSample]:
     for off in range(0, (len(stream_bytes) // 8) * 8, 8):
         rec = stream_bytes[off : off + 8]
         cat, intensity, steps_m, hr_b = rec[0], rec[1], rec[2], rec[3]
-        state_str, worn = classify_minute_category(cat, hr_b)
+        state_str, worn = classify_minute_category(cat, hr_b, intensity, steps_m)
         hr_val = int(hr_b) if (worn and 30 <= hr_b <= 230) else None
         samples.append(
             HelioMinuteSample(
