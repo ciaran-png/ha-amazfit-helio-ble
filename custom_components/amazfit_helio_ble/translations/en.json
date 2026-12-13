@@ -1,0 +1,56 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Amazfit Helio Strap",
+        "description": "Select your Amazfit Helio Strap and optionally provide its 16-byte (32-hex-char) local Bluetooth auth key for full Zepp OS telemetry (steps, distance, calories, stress, daily exertion, worn-on-wrist, sleep-onset events, and silent wrist haptics). Leave Auth Key blank for standard BLE Heart Rate Broadcast & Battery mode.",
+        "data": {
+          "address": "Bluetooth device",
+          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)",
+          "continuous_hr": "Keep continuous 1 Hz heart-rate stream active"
+        }
+      },
+      "bluetooth_confirm": {
+        "title": "Set up {name}",
+        "description": "Optionally enter the 16-byte (32-hex-char) local Bluetooth auth key for standalone Zepp OS telemetry and wrist haptics, or leave blank for standard BLE Heart Rate Broadcast & Battery mode.",
+        "data": {
+          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)",
+          "continuous_hr": "Keep continuous 1 Hz heart-rate stream active"
+        }
+      },
+      "reauth_confirm": {
+        "title": "Reauthenticate {name}",
+        "description": "The strap rejected the stored 16-byte Bluetooth auth key (for example after re-pairing). Enter the updated 32-hex-character key, or leave blank to fall back to unauthenticated BLE Heart Rate Broadcast mode.",
+        "data": {
+          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)"
+        }
+      }
+    },
+    "error": {
+      "invalid_address": "Invalid Bluetooth MAC address.",
+      "invalid_auth_key": "Auth key must be 32 hexadecimal characters (with or without 0x prefix)."
+    },
+    "abort": {
+      "already_configured": "This Amazfit Helio Strap is already configured.",
+      "already_in_progress": "Configuration for this device is already in progress.",
+      "no_devices_found": "No Amazfit Helio Strap found in Bluetooth range.",
+      "not_supported": "Discovered device is not an Amazfit Helio Strap.",
+      "reauth_successful": "Authentication key updated."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Amazfit Helio Strap Options",
+        "data": {
+          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)",
+          "continuous_hr": "Keep continuous 1 Hz heart-rate stream active",
+          "poll_interval": "Poll interval in seconds (30-3600)"
+        }
+      }
+    },
+    "error": {
+      "invalid_auth_key": "Auth key must be 32 hexadecimal characters (with or without 0x prefix)."
+    }
+  }
+}

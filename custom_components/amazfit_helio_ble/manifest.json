@@ -1,0 +1,36 @@
+{
+  "domain": "amazfit_helio_ble",
+  "name": "Amazfit Helio Strap",
+  "bluetooth": [
+    {
+      "connectable": true,
+      "local_name": "Amazfit Helio Strap"
+    },
+    {
+      "connectable": true,
+      "manufacturer_data_start": [
+        2,
+        2,
+        2,
+        1
+      ],
+      "manufacturer_id": 343,
+      "service_uuid": "0000fee0-0000-1000-8000-00805f9b34fb"
+    }
+  ],
+  "codeowners": [
+    "@ciaran-png"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "bluetooth_adapters"
+  ],
+  "documentation": "https://github.com/ciaran-png/ha-amazfit-helio-ble",
+  "integration_type": "device",
+  "iot_class": "local_push",
+  "issue_tracker": "https://github.com/ciaran-png/ha-amazfit-helio-ble/issues",
+  "requirements": [
+    "bleak-retry-connector>=3.5.0"
+  ],
+  "version": "0.1.0"
+}

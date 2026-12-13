@@ -1,0 +1,135 @@
+<h1 align="center">Amazfit Helio Strap — Local BLE for Home Assistant</h1>
+
+<p align="center">
+  <b>100% local Bluetooth Low Energy integration for the screenless Amazfit Helio Strap (<code>Model A2445</code>)</b><br>
+  <sub>Zero cloud polling · Zero subscription · Works directly over Home Assistant Bluetooth & ESPHome BLE Proxies</sub>
+</p>
+
+<p align="center">
+  <img alt="Home Assistant" src="https://img.shields.io/badge/Home%20Assistant-local__push-41BDF5">
+  <img alt="BLE" src="https://img.shields.io/badge/BLE-Zepp%20OS%20%2B%20GATT-18BCF2">
+  <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f">
+</p>
+
+## Highlights
+
+- **20 local entities (19 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), rolling 120 s HRV (`RMSSD ms`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, BLE RSSI (diagnostic), and **Silent Wrist Haptic Vibration** (`button`).
+- **Two flexible operating modes:**
+  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 20 entities, sleep/wake events, and silent wrist haptics.
+  2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and leave `auth_key` blank — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
+- **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(note: while continuous streaming is ON, Home Assistant holds the primary `0xFEE0` GATT link, so the Zepp phone app cannot sync until you flip the stream switch OFF)*.
+
+---
+
+## Installation
+
+### Option 1: HACS (Recommended)
+
+[![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ciaran-png&repository=ha-amazfit-helio-ble&category=integration)
+
+1. Open **HACS → Integrations → ⋮ (top right) → Custom repositories**.
+2. Paste `https://github.com/ciaran-png/ha-amazfit-helio-ble` with category **Integration**, click **Add**, then **Download**.
+3. Restart Home Assistant. Your Helio Strap will appear automatically under **Settings → Devices & services → Discovered** (or click **Add Integration → Amazfit Helio Strap**).
+
+### Option 2: Manual Copy
+
+Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/custom_components/` directory and restart Home Assistant.
+
+---
+
+## Getting Your Optional 16-Byte Local `auth_key`
+
+- **Skip this step** if you only want live **Heart Rate**, **HRV**, **Battery %**, and **Bluetooth Presence** — simply enable **Device → Helio Strap → Heart Rate Broadcast** in the Zepp app and leave the Auth Key field blank during setup.
+- **For all 20 entities (Steps, Distance, Calories, Stress, Daily Exertion, Worn-on-Wrist, Sleep/Wake detection, and Silent Wrist Haptic Buzz) with the Zepp app closed:**
+  1. Pair the Helio Strap once in the Zepp app using an email/password Zepp account.
+  2. Run the open-source [`huami-token`](https://codeberg.org/argrento/huami-token) CLI once on your computer to read the static 16-byte BLE pairing key (`32` hex characters) assigned to your strap.
+  3. Close or uninstall the Zepp app on your phone (so it doesn't hold the primary `0xFEE0` GATT link) and paste that 32-hex-character key into the **Amazfit Helio Strap** integration setup (or **Configure** options) in Home Assistant. That key remains valid in the strap's flash until a factory reset, with zero further cloud contact.
+
+---
+
+## Entities (20 Total)
+
+| Entity | Type | Unit / Class | Mode | Description |
+|---|---|---|---|---|
+| `Heart Rate` | `sensor` | `bpm` | Both | Live 1 Hz `0x2A37` stream or `0x4C` 1-second internal buffer |
+| `HRV (RMSSD)` | `sensor` | `ms` | Both | Rolling 120 s RMSSD across valid `0x2A37` RR-intervals (when broadcast) |
+| `Battery` | `sensor` | `%` (`battery`) | Both | Live battery percentage (`0x2A19` / `0x0029`) |
+| `In Bluetooth Range` | `binary_sensor` | `connectivity` | Both | Passive BLE presence across local adapters & ESPHome proxies |
+| `Signal Strength` | `sensor` | `dBm` | Both | Passive BLE RSSI (diagnostic, disabled by default) |
+| `Continuous 1 Hz Stream` | `switch` | config | Both | Toggle persistent 1 Hz stream vs. periodic battery-saver polling |
+| `Sync Now` | `button` | config | Both | Trigger immediate on-demand BLE poll |
+| `Stress Score` | `sensor` | `1–100` | `auth_key` | On-device 5-minute automatic HRV stress score (`0x004B` / `0x13`) |
+| `Daily Exertion` | `sensor` | load | `auth_key` | Cumulative daily aerobic + high-HR training load (`0x0022`) |
+| `Resting Heart Rate Baseline` | `sensor` | `bpm` | `auth_key` | On-device resting heart rate baseline (`0x0022`) |
+| `Steps` | `sensor` | `steps` | `auth_key` | 32-bit daily step count (`0x0016`) |
+| `Distance` | `sensor` | `m` (`distance`) | `auth_key` | 32-bit daily distance (`0x0016`, auto-converts to `ft`/`mi` in HA) |
+| `Active Calories` | `sensor` | `kcal` | `auth_key` | 32-bit daily active kilocalories (`0x0016`) |
+| `Movement Intensity` | `sensor` | `0–255` | `auth_key` | Per-minute wrist accelerometer movement index (`0x004B` / `0x01`) |
+| `Activity State` | `sensor` | `enum` | `auth_key` | `charging_off_wrist`, `unworn`, `resting_awake`, `active`, `sleeping`, `unknown` |
+| `Worn on Wrist` | `binary_sensor` | boolean | `auth_key` | `on` when strap detects active skin/wrist wear |
+| `Asleep` | `binary_sensor` | boolean | `auth_key` | Turns `on` on `0x001D` (`06 01`) sleep-onset push or sleep minute state |
+| `Charging` | `binary_sensor` | `battery_charging` | `auth_key` | `on` when seated on the 5 V magnetic charging puck (`0x0029`) |
+| `Last Charge Level` | `sensor` | `%` | `auth_key` | Battery percentage reached on last charge (`0x0029`) |
+| `Vibrate Wrist` | `button` | action | `auth_key` | Fires a 2.5 s silent encrypted haptic buzz (`0x001A`) on your wrist |
+
+---
+
+## Example Automations
+
+### Shut off bedroom lights automatically when you fall asleep
+
+```yaml
+automation:
+  - alias: "Bedtime — Lights off on Helio sleep onset"
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.amazfit_helio_strap_asleep
+        from: "off"
+        to: "on"
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.amazfit_helio_strap_worn_on_wrist
+        state: "on"
+    actions:
+      - action: light.turn_off
+        target:
+          area_id: bedroom
+```
+
+### Silent wrist haptic buzz when a 3D print or laundry cycle finishes
+
+```yaml
+automation:
+  - alias: "Silent wrist buzz when print finishes"
+    triggers:
+      - trigger: state
+        entity_id: sensor.printer_print_status
+        to: "finish"
+    actions:
+      - action: button.press
+        target:
+          entity_id: button.amazfit_helio_strap_vibrate_wrist
+```
+
+---
+
+## Protocol Documentation & Security Notes
+
+- [`docs/01-WIRE-PROTOCOL-SPEC.md`](docs/01-WIRE-PROTOCOL-SPEC.md) — Complete wire-protocol specification (`NIST B-163` ECDH `0x0082`, chunked framing, `0x0016` 32-bit activity, `0x0022` IEEE-754 exertion floats, `0x004B/0x01` wearing records, `0x004B/0x13` stress, and `0x004B/0x4C` `zlib` 1-second continuous HR buffer).
+- [`docs/02-BENCH-CAPTURE-PLAYBOOK.md`](docs/02-BENCH-CAPTURE-PLAYBOOK.md) — Five-stage bench capture & verification methodology.
+- [`tools/helio_ble_probe.py`](tools/helio_ble_probe.py) — Standalone CLI scanner, GATT inspector, `.pklg` dissector, and zero-app authenticated session tester.
+- **Security & privacy notes:**
+  - Like all Home Assistant config-entry credentials, an optional `auth_key` is stored inside Home Assistant's local `.storage/core.config_entries` file; protect host backups accordingly.
+  - Standard *Heart Rate Broadcast* (`0x180D` / `0x2A37`) is unauthenticated by Bluetooth SIG specification — any nearby BLE central can read broadcast BPM while that setting is enabled on the strap.
+  - Authenticated Zepp OS framing uses `AES-128-ECB` with per-handle key masking and sequence/CRC-32 trailers as required by the strap's stock firmware.
+  - **Not a medical device:** Telemetry exposed by this integration is for personal smart-home automation and fitness tracking only, never for medical diagnosis or clinical monitoring.
+
+---
+
+## Credits, License & Legal Notice
+
+Released under the [MIT License](LICENSE). Copyright (c) 2026 Ciarán Trevino ([@ciaran-png](https://github.com/ciaran-png)).
+
+Prior open-source research into the Huami / Zepp OS BLE ecosystem by the [Gadgetbridge](https://gadgetbridge.org/) and [`huami-token`](https://codeberg.org/argrento/huami-token) contributors is gratefully acknowledged.
+
+> **Independent Interoperability Project.** This software is an independent Python implementation developed from BLE traffic captured on the author's own device and publicly documented protocol behaviour solely for local smart-home interoperability (17 U.S.C. § 1201(f)). It contains zero vendor firmware, zero proprietary SDK code, and zero personal identifiers. *Amazfit*, *Helio*, *Zepp*, and *Zepp OS* are trademarks of Zepp Health Corporation / Anhui Huami Information Technology Co., Ltd., which is neither affiliated with nor endorses this project.

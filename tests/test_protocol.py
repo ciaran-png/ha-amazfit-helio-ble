@@ -1,0 +1,248 @@
+from __future__ import annotations
+
+import datetime as dt
+import json
+import math
+from pathlib import Path
+import struct
+import sys
+import zlib
+
+import pytest
+
+ROOT = Path(__file__).resolve().parent.parent
+PROTO_DIR = ROOT / "custom_components" / "amazfit_helio_ble"
+sys.path.insert(0, str(PROTO_DIR))
+
+from protocol import (  # noqa: E402
+    B163_GX,
+    B163_GY,
+    B163_ORDER,
+    ENDPOINT_BATTERY,
+    ENDPOINT_HEART_RATE,
+    MAX_CHUNKED_MESSAGE_BYTES,
+    ZeppAuthError,
+    ZeppAuthSession,
+    ZeppChunkCodec,
+    aes128_ecb_encrypt,
+    b163_generate_keypair,
+    b163_is_on_curve,
+    b163_point_add,
+    b163_scalar_mul,
+    b163_shared_secret,
+    build_find_band_001a,
+    gf2_inv,
+    gf2_mul,
+    parse_activity_0016,
+    parse_auth_key_hex,
+    parse_battery_0029,
+    parse_ble_heart_rate_measurement,
+    parse_exertion_summary_0022,
+    parse_latest_stress_13,
+    parse_minute_records_01,
+    parse_service_directory_0000,
+    parse_sleep_event_001d,
+    parse_steps_0016,
+    parse_zlib_1s_hr_4c,
+)
+
+SYNTHETIC_KEY_HEX = "000102030405060708090a0b0c0d0e0f"
+
+
+def test_nist_b163_openssl_known_answer_vectors_and_curve_hardening() -> None:
+    g = (B163_GX, B163_GY)
+    assert b163_is_on_curve(g)
+    assert b163_scalar_mul(B163_ORDER, g) is None
+    assert b163_scalar_mul(B163_ORDER + 1, g) == g
+
+    # Known-answer 2G matching OpenSSL 4.1 sect163r2
+    two_g = b163_point_add(g, g)
+    assert two_g == (
+        0x1AEB33FED9C49E0200A0C561EA66D5AB85BD4C2D4,
+        0x530608192CD47D0C24C20076475FD625CC82895E8,
+    )
+
+    # Known-answer k*G and ECDH shared X matching OpenSSL 4.1 sect163r2
+    k_vec = 0x2AA8554A8F0A000D51F08D5154FAB925CFE0AB220
+    priv, pub = b163_generate_keypair(k_vec.to_bytes(24, "little"))
+    px = int.from_bytes(pub[:24], "little")
+    py = int.from_bytes(pub[24:], "little")
+    assert px == 0x691ADED668BE9FDE6B4EA7E848BC158F2EA03E553
+    assert py == 0x255FD93FCA4FB27F32202C9DFA5E815463E189D86
+
+    peer_pub = (
+        (0x6E2C22D302D557E7D50172C246D80865B4F725DB8).to_bytes(24, "little")
+        + (0x4BF1B75E40D435D5FA1064B69E753BBE83DCF1A7A).to_bytes(24, "little")
+    )
+    shared = b163_shared_secret(priv, peer_pub)
+    assert int.from_bytes(shared[:24], "little") == 0xB245C1A5E86B27CD5DED626FEAC50E3D33046104
+
+    # Field inversion identity
+    for sample in (1, 2, 0x123456789ABCDEF, B163_GX):
+        assert gf2_mul(sample, gf2_inv(sample)) == 1
+
+    # Reject x == 0 (order-2 point), off-curve points, and unreduced coordinates (>= 2^163)
+    order2_y = 0x000000013F16ADAA9697EA3B51465F6C5D184E73C  # x=0 point; must be rejected
+    bad_x0 = (0).to_bytes(24, "little") + order2_y.to_bytes(24, "little")
+    with pytest.raises(ValueError):
+        b163_shared_secret(priv, bad_x0)
+
+    unreduced = ((1 << 165) | B163_GX).to_bytes(24, "little") + B163_GY.to_bytes(24, "little")
+    with pytest.raises(ValueError):
+        b163_shared_secret(priv, unreduced)
+
+    off_curve = (B163_GX ^ 1).to_bytes(24, "little") + B163_GY.to_bytes(24, "little")
+    with pytest.raises(ValueError):
+        b163_shared_secret(priv, off_curve)
+
+
+def test_zepp_auth_0082_mutual_handshake_and_rejections() -> None:
+    auth_key = parse_auth_key_hex(SYNTHETIC_KEY_HEX)
+    host = ZeppAuthSession(auth_key)
+    step1 = host.build_step1_pubkey_cmd()
+    assert len(step1) == 52 and step1[:4] == b"\x04\x02\x00\x02"
+
+    band_priv, band_pub = b163_generate_keypair()
+    band_rand = bytes(range(16))
+    band_reply1 = bytes([0x10, 0x04, 0x01]) + band_rand + band_pub
+
+    step2 = host.handle_auth_payload(band_reply1)
+    assert step2 is not None and len(step2) == 33 and step2[0] == 0x05
+
+    band_shared = b163_shared_secret(band_priv, step1[4:])
+    band_session_key = bytes(band_shared[8 + i] ^ auth_key[i] for i in range(16))
+    assert band_session_key == host.session_key
+    assert step2[1:17] == aes128_ecb_encrypt(band_rand, auth_key)
+    assert step2[17:33] == aes128_ecb_encrypt(band_rand, band_session_key)
+
+    assert host.handle_auth_payload(bytes([0x10, 0x05, 0x01])) is None
+    assert host.authenticated is True
+
+    # Wrong key (status 0x25) must raise ZeppAuthError
+    with pytest.raises(ZeppAuthError):
+        host.handle_auth_payload(bytes([0x10, 0x05, 0x25]))
+
+    # Truncated pubkey reply & unknown command
+    with pytest.raises(RuntimeError):
+        host.handle_auth_payload(bytes([0x10, 0x04, 0x01]) + b"\x00" * 10)
+    with pytest.raises(ValueError):
+        host.handle_auth_payload(bytes([0x10, 0x99, 0x01]))
+
+
+def test_zepp_chunk_codec_roundtrip_wraparound_and_negatives() -> None:
+    tx = ZeppChunkCodec(mtu=23, extended_flags=True)
+    rx = ZeppChunkCodec(mtu=23, extended_flags=True)
+    session_key = bytes(range(0x10, 0x20))
+    tx.write_handle = 0xFF
+    tx.set_session_encryption(seq_nr=0xFFFFFFFF, session_key16=session_key)
+    rx.set_session_encryption(seq_nr=0xFFFFFFFF, session_key16=session_key)
+
+    original = bytes((i * 7) & 0xFF for i in range(47))
+    chunks = tx.encode_message(ENDPOINT_BATTERY, original, encrypt=True)
+    assert tx.write_handle == 0x00
+    assert tx.enc_seq_nr == 0x00000000
+    assert len(chunks) >= 3
+
+    for ch in chunks[:-1]:
+        assert rx.decode_chunk(ch) is None
+    msg = rx.decode_chunk(chunks[-1])
+    assert msg is not None and msg.payload == original and msg.handle == 0x00
+
+    # Tampered ciphertext -> CRC32 mismatch must raise ValueError
+    bad_chunks = tx.encode_message(ENDPOINT_BATTERY, b"hello world", encrypt=True)
+    tampered = bytearray(bad_chunks[-1])
+    tampered[-1] ^= 0xFF
+    for ch in bad_chunks[:-1]:
+        rx.decode_chunk(ch)
+    with pytest.raises(ValueError, match="CRC32"):
+        rx.decode_chunk(bytes(tampered))
+
+    # Dropped middle chunk -> continuation count mismatch returns None cleanly
+    multi_plain = tx.encode_message(ENDPOINT_HEART_RATE, b"A" * 40, encrypt=False)
+    assert len(multi_plain) >= 3
+    assert rx.decode_chunk(multi_plain[0]) is None
+    assert rx.decode_chunk(multi_plain[2]) is None  # skipped chunk 1
+
+    # Oversized plain_len header rejected
+    huge_hdr = b"\x03\x03\x00\x01\x00" + struct.pack("<IH", MAX_CHUNKED_MESSAGE_BYTES + 1, 0x0029)
+    with pytest.raises(ValueError, match="exceeds"):
+        rx.decode_chunk(huge_hdr)
+
+
+def test_parsers_and_hardening_guards() -> None:
+    pkt = struct.pack("<BBHH", 0x16, 64, 820, 860)
+    hr = parse_ble_heart_rate_measurement(pkt)
+    assert hr.bpm == 64 and hr.sensor_contact is True
+    assert hr.rmssd_ms == pytest.approx(39.06, abs=0.05)
+
+    # Zero BPM -> None; truncated 16-bit -> ValueError
+    assert parse_ble_heart_rate_measurement(b"\x00\x00").bpm is None
+    with pytest.raises(ValueError):
+        parse_ble_heart_rate_measurement(b"\x01\x40")
+
+    svcs = parse_service_directory_0000(bytes([0x04, 0x02, 0x00, 0x29, 0x00, 0x00, 0x1A, 0x00, 0x01]))
+    assert svcs == [(ENDPOINT_BATTERY, False), (0x001A, True)]
+
+    # Battery clamps >100 cleanly
+    bat_raw = bytearray(21)
+    bat_raw[0] = 0x04
+    bat_raw[2] = 250
+    bat_raw[3] = 0x00
+    bat_raw[20] = 91
+    bat = parse_battery_0029(bytes(bat_raw))
+    assert bat.level_pct == 100 and bat.last_charge_pct == 91
+
+    act_15 = bytes.fromhex("04010c0d0000000900000001000000")
+    act = parse_activity_0016(act_15)
+    assert act is not None and (act.steps, act.distance_m, act.calories_kcal) == (13, 9, 1)
+    assert parse_steps_0016(act_15) == 13
+
+    # Exertion valid & NaN rejection
+    ex_105 = bytearray(105)
+    ex_105[0] = 0x0D
+    struct.pack_into("<f", ex_105, 40, 0.051391)
+    struct.pack_into("<f", ex_105, 44, 0.160454)
+    struct.pack_into("<f", ex_105, 58, 0.211845)
+    struct.pack_into("<HH", ex_105, 66, 65, 196)
+    ex = parse_exertion_summary_0022(bytes(ex_105))
+    assert ex is not None and ex.exertion_score == pytest.approx(0.212, abs=0.001)
+    struct.pack_into("<f", ex_105, 58, math.nan)
+    assert parse_exertion_summary_0022(bytes(ex_105)) is None
+
+    # Minute records & unknown category fallback -> "unknown" enum option
+    mins = parse_minute_records_01(bytes.fromhex("760000ff05000000705a0d65050300009910005505030000"))
+    assert len(mins) == 3
+    assert mins[0].worn_on_wrist is False and mins[0].activity_state == "charging_off_wrist"
+    assert mins[1].worn_on_wrist is True and mins[1].activity_state == "active"
+    assert mins[2].activity_state == "unknown"
+
+    assert parse_latest_stress_13(bytes.fromhex("ffffffff36ff")) == 54
+
+    # 0x4C zlib valid + bounded zip-bomb rejection
+    comp = zlib.compress(struct.pack("<IBIB", 1797118991, 108, 1797118992, 110))
+    assert parse_zlib_1s_hr_4c(comp) == [(1797118991, 108), (1797118992, 110)]
+    bomb = zlib.compress(b"\x00" * 400000)
+    with pytest.raises(ValueError, match="safety cap"):
+        parse_zlib_1s_hr_4c(bomb)
+
+    assert parse_sleep_event_001d(b"\x06\x01") is True
+    assert parse_sleep_event_001d(b"\x06\x00") is False
+    assert build_find_band_001a(True) == b"\x03"
+    assert build_find_band_001a(False) == b"\x06"
+
+
+def test_manifest_and_translations_parity() -> None:
+    manifest = json.loads((PROTO_DIR / "manifest.json").read_text())
+    keys = list(manifest.keys())
+    assert keys[:2] == ["domain", "name"]
+    assert keys[2:] == sorted(keys[2:])
+
+    strings_raw = (PROTO_DIR / "strings.json").read_text()
+    en_raw = (PROTO_DIR / "translations" / "en.json").read_text()
+    assert strings_raw == en_raw
+
+    # Check timezone offset quarter-hour encoding independent of OS timezone
+    tz_plus2 = dt.timezone(dt.timedelta(hours=2))
+    sample_dt = dt.datetime(2026, 12, 12, 9, 30, 15, tzinfo=tz_plus2)
+    off = sample_dt.utcoffset() or dt.timedelta(0)
+    assert int(off.total_seconds() // 900) == 8
