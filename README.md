@@ -11,6 +11,12 @@
   <img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-2ea44f">
 </p>
 
+<p align="center">
+  <img src="docs/images/ha-device-page.png" width="380" alt="The Amazfit Helio Strap device page in Home Assistant: Worn on Wrist, Asleep, Charging, Vibrate Wrist, Heart Rate, Resting Heart Rate Baseline, Stress Score, Daily Exertion, Steps, Distance, Active Calories, Movement Intensity, Activity State and Battery">
+  <br>
+  <sub>The strap's device page in Home Assistant, read straight off the strap over local Bluetooth.</sub>
+</p>
+
 ## Highlights
 
 - **20 local entities (18 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
