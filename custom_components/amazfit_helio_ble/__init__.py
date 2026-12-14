@@ -1,9 +1,19 @@
 """The Amazfit Helio Strap BLE integration."""
 from __future__ import annotations
 
+from collections import Counter
+from datetime import timedelta
+from typing import Any
+
+import voluptuous as vol
+
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.typing import ConfigType
+from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
@@ -14,6 +24,51 @@ PLATFORMS: list[Platform] = [
     Platform.SENSOR,
     Platform.SWITCH,
 ]
+
+CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
+
+SERVICE_DUMP_SENSOR_LOG = "dump_sensor_log"
+ATTR_HOURS = "hours"
+ATTR_DTYPE = "dtype"
+ATTR_TIMEOUT = "timeout"
+DUMP_SENSOR_LOG_SCHEMA = vol.Schema(
+    {
+        vol.Optional(ATTR_HOURS, default=24.0): vol.All(vol.Coerce(float), vol.Range(min=0.0, max=24.0 * 21)),
+        vol.Optional(ATTR_DTYPE, default=1): vol.All(vol.Coerce(int), vol.Range(min=0, max=255)),
+        vol.Optional(ATTR_TIMEOUT, default=180.0): vol.All(vol.Coerce(float), vol.Range(min=5.0, max=900.0)),
+    }
+)
+
+
+async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
+    """Register the protocol-research action once for the whole integration."""
+
+    async def _handle_dump_sensor_log(call: ServiceCall) -> ServiceResponse:
+        coordinators: list[HelioBleCoordinator] = list(hass.data.get(DOMAIN, {}).values())
+        if not coordinators:
+            raise ServiceValidationError("No Amazfit Helio Strap is set up.")
+        # With more than one strap configured, read the one that has a live session
+        coordinator = next((c for c in coordinators if c.has_live_session), coordinators[0])
+        dtype: int = call.data[ATTR_DTYPE]
+        since = dt_util.now() - timedelta(hours=call.data[ATTR_HOURS])
+        result: dict[str, Any] = await coordinator.async_dump_sensor_log(
+            dtype, since, timeout_s=call.data[ATTR_TIMEOUT]
+        )
+        raw = bytes.fromhex(result["raw_hex"])
+        result["raw_bytes"] = len(raw)
+        if dtype == 0x01 and raw:
+            histogram = Counter(raw[off] for off in range(0, (len(raw) // 8) * 8, 8))
+            result["category_histogram"] = {f"0x{cat:02X}": n for cat, n in sorted(histogram.items())}
+        return result
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_DUMP_SENSOR_LOG,
+        _handle_dump_sensor_log,
+        schema=DUMP_SENSOR_LOG_SCHEMA,
+        supports_response=SupportsResponse.ONLY,
+    )
+    return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

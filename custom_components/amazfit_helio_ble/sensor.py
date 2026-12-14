@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
+from typing import Any
 
 from homeassistant.components.sensor import (
     SensorDeviceClass,
@@ -31,6 +32,7 @@ from .protocol import ACTIVITY_STATE_OPTIONS
 @dataclass(frozen=True, kw_only=True)
 class HelioSensorDescription(SensorEntityDescription):
     value_fn: Callable[[HelioStrapState], int | float | str | None]
+    attrs_fn: Callable[[HelioStrapState], dict[str, Any] | None] | None = None
     requires_auth: bool = False
 
 
@@ -122,6 +124,10 @@ SENSORS: tuple[HelioSensorDescription, ...] = (
         icon="mdi:account-clock-outline",
         requires_auth=True,
         value_fn=lambda s: s.activity_state,
+        # The strap's own per-minute category byte, so an unmapped code is visible instead of hidden
+        attrs_fn=lambda s: (
+            {"raw_category": f"0x{s.minute_category:02X}"} if s.minute_category is not None else None
+        ),
     ),
     HelioSensorDescription(
         key="battery",
@@ -179,3 +185,8 @@ class HelioBleSensor(HelioBleEntity, SensorEntity):
     @property
     def native_value(self) -> int | float | str | None:
         return self.entity_description.value_fn(self.coordinator.state)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        attrs_fn = self.entity_description.attrs_fn
+        return attrs_fn(self.coordinator.state) if attrs_fn is not None else None

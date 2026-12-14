@@ -31,8 +31,10 @@ from protocol import (  # noqa: E402
     b163_scalar_mul,
     b163_shared_secret,
     build_find_band_001a,
+    classify_minute_category,
     gf2_inv,
     gf2_mul,
+    parse_4b_start_header,
     parse_activity_0016,
     parse_auth_key_hex,
     parse_battery_0029,
@@ -239,6 +241,74 @@ def test_parsers_and_hardening_guards() -> None:
     assert parse_sleep_event_001d(b"\x06\x00") is False
     assert build_find_band_001a(True) == b"\x03"
     assert build_find_band_001a(False) == b"\x06"
+
+
+def test_minute_category_wear_and_sleep_flags() -> None:
+    """Category byte = movement class (high nibble) + wear/sleep flag (low nibble), as logged by FW 3.3.6.5."""
+    # Asleep: flag 0x8 on any movement class, with or without a heart-rate reading for that minute
+    for cat in (0x78, 0x58, 0x68):
+        assert classify_minute_category(cat, 58, 4, 0) == ("sleeping", True)
+    assert classify_minute_category(0x78, 0xFF, 0, 0) == ("sleeping", True)
+
+    # Not worn (flag 0x3) and on the charger (flag 0x6) win over the movement class and the HR byte
+    for cat in (0x73, 0x43, 0x53, 0x63):
+        assert classify_minute_category(cat, 101, 25, 8) == ("unworn", False)
+    for cat in (0x76, 0x56):
+        assert classify_minute_category(cat, 0xFF, 0, 0) == ("charging_off_wrist", False)
+
+    # Worn and awake (flag 0x0): 0x40 is brisk movement, never sleep
+    assert classify_minute_category(0x40, 102, 75, 17) == ("active", True)
+    assert classify_minute_category(0x50, 80, 20, 0) == ("resting_awake", True)
+    assert classify_minute_category(0x60, 84, 37, 4) == ("resting_awake", True)
+    assert classify_minute_category(0x70, 76, 26, 3) == ("active", True)
+    assert classify_minute_category(0x70, 99, 92, 0) == ("active", True)
+    assert classify_minute_category(0x70, 60, 0, 0) == ("resting_awake", True)
+    # Lying awake between two sleep runs: a few counts of wrist movement, no steps
+    assert classify_minute_category(0x70, 58, 9, 0) == ("resting_awake", True)
+    assert classify_minute_category(0x50, 0xFF, 0, 0) == ("unworn", False)
+
+    # Codes never seen on the strap stay visible as "unknown" instead of being guessed at
+    assert classify_minute_category(0x10, 70, 0, 0) == ("unknown", True)
+    assert classify_minute_category(0x71, 70, 0, 0) == ("unknown", True)
+
+    night = parse_minute_records_01(
+        bytes.fromhex(
+            "5011004705110000"  # still, awake
+            "5800004705370000"  # first sleep minute, still carrying the awake class
+            "7804004905378080"  # asleep
+            "7800003605378080"  # asleep
+            "7012003c05198080"  # brief stir, lying still
+            "7800003a05378080"  # asleep again
+            "4057115005070000"  # up and walking
+        )
+    )
+    assert [m.activity_state for m in night] == [
+        "resting_awake",
+        "sleeping",
+        "sleeping",
+        "sleeping",
+        "resting_awake",
+        "sleeping",
+        "active",
+    ]
+    assert all(m.worn_on_wrist for m in night)
+    assert [m.category for m in night] == [0x50, 0x58, 0x78, 0x78, 0x70, 0x78, 0x40]
+    assert night[2].heart_rate_bpm == 73 and night[2].movement_intensity == 4
+
+
+def test_4b_start_header_timestamp() -> None:
+    reply = b"\x10\x01\x01" + struct.pack("<I", 120) + struct.pack("<HBBBBBbB", 2026, 12, 14, 15, 55, 0, -20, 0)
+    parsed = parse_4b_start_header(reply)
+    assert parsed is not None
+    count, first = parsed
+    assert count == 120
+    assert first == dt.datetime(2026, 12, 14, 15, 55, tzinfo=dt.timezone(dt.timedelta(hours=-5)))
+    assert first.utcoffset() == dt.timedelta(hours=-5)
+
+    assert parse_4b_start_header(reply[:14]) is None
+    assert parse_4b_start_header(b"\x10\x02\x01" + reply[3:]) is None
+    bad_month = b"\x10\x01\x01" + struct.pack("<I", 1) + struct.pack("<HBBBBBbB", 2026, 13, 1, 0, 0, 0, 0, 0)
+    assert parse_4b_start_header(bad_month) is None
 
 
 def test_manifest_and_translations_parity() -> None:

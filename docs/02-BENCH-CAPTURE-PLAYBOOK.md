@@ -52,3 +52,8 @@ Deploy `custom_components/amazfit_helio_ble` to Home Assistant and confirm all e
 - `sensor.amazfit_helio_strap_battery`, `sensor.amazfit_helio_strap_last_charge_level`, `sensor.amazfit_helio_strap_signal_strength`
 - `binary_sensor.amazfit_helio_strap_worn_on_wrist`, `binary_sensor.amazfit_helio_strap_asleep`, `binary_sensor.amazfit_helio_strap_charging`, `binary_sensor.amazfit_helio_strap_in_bluetooth_range`
 - `button.amazfit_helio_strap_vibrate_wrist` (`2.5 s` buzz), `button.amazfit_helio_strap_sync_now`, `switch.amazfit_helio_strap_continuous_1_hz_stream`
+
+## Stage 6 — Overnight Per-Minute Log Check (`0x004B` / `0x01`)
+1. Wear the strap overnight with **Continuous 1 Hz Stream** on.
+2. In the morning call the `amazfit_helio_ble.dump_sensor_log` action (Developer Tools → Actions) with `hours` reaching back past bedtime. Each call returns one contiguous run of minutes (`first_unit_at`, `declared_units`, `raw_hex` and a `category_histogram`); call again from the end of a run until the present is reached.
+3. **Result (two nights, 2,840 minutes on `FW 3.3.6.5`):** every minute the strap logged as sleep carries low nibble `0x8` in the category byte (`0x78`, sometimes `0x58` / `0x68` for the first minute or two of a run), `0x40` minutes are brisk movement and never sleep, and each `0x001D` sleep or wake push lands two to three seconds after the end of the first minute whose flag changed.

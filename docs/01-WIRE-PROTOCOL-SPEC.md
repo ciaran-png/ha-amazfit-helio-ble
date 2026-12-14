@@ -119,11 +119,15 @@ Sending `03` on `Endpoint 0x0000` returns `28` endpoints on the Helio Strap (`A2
   3. If `count_or_len > 0`, write `02` to `EP 0x004B`; strap streams data packets on GATT `00000005` (each prefixed with a 1-byte sequence counter) and concludes with `10 02 01 <crc32_u32_le>` on `EP 0x004B`.
   4. **Critical non-destructive close:** Write **`03 00`** (NOT `03 01`) to `EP 0x004B` so the strap's internal sync cursor is preserved.
 - **Verified `dtype` Buckets:**
-  - **`dtype = 0x01` (`8 bytes / minute`):** `[category_u8, movement_intensity_u8, steps_u8, avg_hr_u8, b4..b7]`
-    - `category == 0x76`: on charger / off-wrist (`avg_hr == 0xFF`)
-    - `category == 0x73` or `avg_hr == 0xFF`: unworn
-    - `category == 0x70`: active / walking on wrist
-    - `category in {0x50, 0x60}`: resting awake on wrist
-    - `category in {0x10, 0x20, 0x30, 0x40}`: sleep stages on wrist
+  - **`dtype = 0x01` (`8 bytes / minute`):** `[category_u8, movement_intensity_u8, steps_u8, avg_hr_u8, b4, b5, b6, b7]`, one record per minute, stamped at the start of the minute. Checked against 2,840 consecutive minutes covering two full nights.
+    - `category` is two nibbles. **Low nibble = wear / sleep flag:**
+      - `0x_0`: worn and awake
+      - `0x_3`: not worn (`avg_hr == 0xFF` once the strap has been off for a minute)
+      - `0x_6`: on the charger (`avg_hr == 0xFF` after the first minute)
+      - `0x_8`: **asleep**. Sleep settles at `0x78`; the first minute or two of a sleep run can still carry the class of the awake minutes before it (`0x58`, `0x68`).
+    - **High nibble = movement class while worn:** `0x4_` brisk movement (walking pace, steps in most minutes), `0x5_` still, `0x6_` light movement, `0x7_` unclassified / transition (the first minutes after the strap goes on, and the class most not-worn, charging and sleep minutes carry). `0x1_` to `0x3_` did not occur.
+    - `b5` sits near `7` while awake, climbs as sleep approaches and holds at `55` while asleep; `b6` and `b7` are `0x00` awake and `0x80` asleep (from the second minute of a sleep run on). No sleep-stage information was seen in this record.
+    - The `0x001D` `06 01` / `06 00` pushes land two to three seconds after the end of the first minute whose flag changed.
+  - **One reply = one contiguous run.** A fetch answers with the run of records that starts at or after the requested timestamp and stops at the first minute missing from the log, even when newer records exist. Request again from the end of the run (`first record + count`) to continue; a reader that wants the current minute has to follow the runs to the end.
   - **`dtype = 0x13` (`1 byte / minute`):** **Auto-Stress Score (`1–100`)**, `0xFF` when unmeasured.
   - **`dtype = 0x4C` (`zlib` stream, `78 01` header):** **1-Second Continuous Internal Heart Rate Buffer** — decompresses to packed `5-byte` records `[uint32_le unix_epoch, uint8_t heart_rate_bpm]`, giving 1-second-resolution heart rate during periodic battery-saver polls without holding a continuous BLE connection.

@@ -1,0 +1,7 @@
+{
+  "services": {
+    "dump_sensor_log": {
+      "service": "mdi:database-export-outline"
+    }
+  }
+}

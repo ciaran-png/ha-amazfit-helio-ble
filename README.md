@@ -71,9 +71,9 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
 | `Distance` | `sensor` | `m` (`distance`) | `auth_key` | 32-bit daily distance (`0x0016`, auto-converts to `ft`/`mi` in HA) |
 | `Active Calories` | `sensor` | `kcal` | `auth_key` | 32-bit daily active kilocalories (`0x0016`) |
 | `Movement Intensity` | `sensor` | `0–255` | `auth_key` | Per-minute wrist accelerometer movement index (`0x004B` / `0x01`) |
-| `Activity State` | `sensor` | `enum` | `auth_key` | `charging_off_wrist`, `unworn`, `resting_awake`, `active`, `sleeping`, `unknown` |
+| `Activity State` | `sensor` | `enum` | `auth_key` | `charging_off_wrist`, `unworn`, `resting_awake`, `active`, `sleeping`, `unknown`; the strap's own per-minute code is in the `raw_category` attribute |
 | `Worn on Wrist` | `binary_sensor` | boolean | `auth_key` | `on` when strap detects active skin/wrist wear |
-| `Asleep` | `binary_sensor` | boolean | `auth_key` | Turns `on` on `0x001D` (`06 01`) sleep-onset push or sleep minute state |
+| `Asleep` | `binary_sensor` | boolean | `auth_key` | `on` while the strap reports sleep: flips at once on the `0x001D` (`06 01` / `06 00`) push and is confirmed every poll by the sleep flag in the per-minute log |
 | `Charging` | `binary_sensor` | `battery_charging` | `auth_key` | `on` when seated on the 5 V magnetic charging puck (`0x0029`) |
 | `Last Charge Level` | `sensor` | `%` | `auth_key` | Battery percentage reached on last charge (`0x0029`) |
 | `Vibrate Wrist` | `button` | action | `auth_key` | Fires a 2.5 s silent encrypted haptic buzz (`0x001A`) on your wrist |
@@ -124,6 +124,7 @@ automation:
 - [`docs/01-WIRE-PROTOCOL-SPEC.md`](docs/01-WIRE-PROTOCOL-SPEC.md) — Complete wire-protocol specification (`NIST B-163` ECDH `0x0082`, chunked framing, `0x0016` 32-bit activity, `0x0022` IEEE-754 exertion floats, `0x004B/0x01` wearing records, `0x004B/0x13` stress, and `0x004B/0x4C` `zlib` 1-second continuous HR buffer).
 - [`docs/02-BENCH-CAPTURE-PLAYBOOK.md`](docs/02-BENCH-CAPTURE-PLAYBOOK.md) — Five-stage bench capture & verification methodology.
 - [`tools/helio_ble_probe.py`](tools/helio_ble_probe.py) — Standalone CLI scanner, GATT inspector, `.pklg` dissector, and zero-app authenticated session tester.
+- **`amazfit_helio_ble.dump_sensor_log` action** — Returns a raw run of the strap's per-minute log as hex over the live session, without moving the strap's sync position (Developer Tools → Actions). Attach its output to a bug report when a state looks wrong.
 - **Security & privacy notes:**
   - Like all Home Assistant config-entry credentials, an optional `auth_key` is stored inside Home Assistant's local `.storage/core.config_entries` file; protect host backups accordingly.
   - Standard *Heart Rate Broadcast* (`0x180D` / `0x2A37`) is unauthenticated by Bluetooth SIG specification — any nearby BLE central can read broadcast BPM while that setting is enabled on the strap.

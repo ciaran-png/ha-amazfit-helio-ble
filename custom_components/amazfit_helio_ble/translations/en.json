@@ -52,5 +52,25 @@
     "error": {
       "invalid_auth_key": "Auth key must be 32 hexadecimal characters (with or without 0x prefix)."
     }
+  },
+  "services": {
+    "dump_sensor_log": {
+      "name": "Dump raw sensor log",
+      "description": "Reads one raw run of the strap's internal sensor log over the live session, without moving the strap's own sync position, and returns it as hex. For protocol research and bug reports. Needs the Continuous 1 Hz Stream switch on.",
+      "fields": {
+        "hours": {
+          "name": "Hours back",
+          "description": "How far back to start reading. The strap answers with one contiguous run starting at or after that time; call again from the end of the run for the rest."
+        },
+        "dtype": {
+          "name": "Log type",
+          "description": "Log to read: 1 is the per-minute wear, sleep, movement and heart-rate log; 19 is the per-minute stress log."
+        },
+        "timeout": {
+          "name": "Timeout",
+          "description": "Seconds to wait for the strap to finish sending."
+        }
+      }
+    }
   }
 }

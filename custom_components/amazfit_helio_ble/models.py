@@ -34,6 +34,7 @@ class HelioStrapState:
     calories_kcal: int | None = None
     movement_intensity: int | None = None
     activity_state: str | None = None
+    minute_category: int | None = None
     worn_on_wrist: bool | None = None
 
     battery_pct: int | None = None

@@ -18,12 +18,14 @@ Implements:
      - 0x001D: Heart rate control & real-time sleep/wake state push (0x06 0x01 asleep, 0x06 0x00 awake)
      - 0x0022: 105-byte daily exertion load & resting/max heart-rate baseline
      - 0x0029: 21-byte battery state & last-charge telemetry
-     - 0x004B: Non-destructive ring-buffer sensor streams (0x01 wearing/intensity, 0x13 stress, 0x4C zlib 1s HR)
+     - 0x004B: Non-destructive ring-buffer sensor streams (0x01 per-minute wear/sleep/intensity, 0x13 stress,
+               0x4C zlib 1s HR)
      - 0x0082: ECDH B-163 + 16-byte auth_key mutual session establishment
 """
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+import datetime as dt
 import math
 import os
 import struct
@@ -681,23 +683,51 @@ class HelioMinuteSample:
     heart_rate_bpm: int | None
 
 
+# Per-minute category byte (Endpoint 0x004B dtype 0x01, byte 0), verified on FW 3.3.6.5 against 2,840
+# consecutive minute records covering two full nights:
+#   low nibble  = wear / sleep flag: 0x0 worn and awake, 0x3 not worn, 0x6 on the charger, 0x8 asleep
+#   high nibble = movement class while worn: 0x4 brisk movement, 0x5 still, 0x6 light movement,
+#                 0x7 unclassified / transition (the class most 0x_3, 0x_6 and 0x_8 minutes carry)
+# Sleep settles at 0x78; the first minute or two of a sleep run can still carry the class of the
+# awake minutes before it (0x58 or 0x68).
+MINUTE_FLAG_MASK = 0x0F
+MINUTE_CLASS_MASK = 0xF0
+MINUTE_FLAG_AWAKE = 0x00
+MINUTE_FLAG_NOT_WORN = 0x03
+MINUTE_FLAG_CHARGING = 0x06
+MINUTE_FLAG_ASLEEP = 0x08
+MINUTE_CLASS_BRISK = 0x40
+MINUTE_CLASS_STILL = 0x50
+MINUTE_CLASS_LIGHT = 0x60
+MINUTE_CLASS_UNCLASSIFIED = 0x70
+# An unclassified awake minute counts as "active" only with steps or clear wrist movement; lying awake
+# between sleep runs logs 0x70 with intensity in the single digits.
+MINUTE_ACTIVE_INTENSITY = 40
+
+
 def classify_minute_category(
     cat: int, hr_byte: int, intensity: int = 0, steps_m: int = 0
 ) -> tuple[str, bool]:
-    low_nib = cat & 0x0F
-    if low_nib == 0x06:
+    """Map one per-minute category byte to (activity_state, worn_on_wrist)."""
+    flag = cat & MINUTE_FLAG_MASK
+    if flag == MINUTE_FLAG_CHARGING:
         return "charging_off_wrist", False
-    if low_nib == 0x03:
+    if flag == MINUTE_FLAG_NOT_WORN:
         return "unworn", False
-    if cat in (0x10, 0x20, 0x30, 0x40):
+    if flag == MINUTE_FLAG_ASLEEP:
         return "sleeping", True
+    if flag != MINUTE_FLAG_AWAKE:
+        return "unknown", True
     if hr_byte in (0x00, 0xFF):
         return "unworn", False
-    if cat == 0x70:
-        if intensity == 0 and steps_m == 0:
-            return "resting_awake", True
+    movement_class = cat & MINUTE_CLASS_MASK
+    if movement_class == MINUTE_CLASS_BRISK:
         return "active", True
-    if cat in (0x50, 0x60):
+    if movement_class == MINUTE_CLASS_UNCLASSIFIED:
+        if steps_m > 0 or intensity >= MINUTE_ACTIVE_INTENSITY:
+            return "active", True
+        return "resting_awake", True
+    if movement_class in (MINUTE_CLASS_STILL, MINUTE_CLASS_LIGHT):
         return "resting_awake", True
     return "unknown", True
 
@@ -721,6 +751,32 @@ def parse_minute_records_01(stream_bytes: bytes) -> list[HelioMinuteSample]:
             )
         )
     return samples
+
+
+def parse_4b_start_header(payload: bytes) -> tuple[int, dt.datetime] | None:
+    """Decode the Endpoint 0x004B `10 01 01` fetch reply: (declared unit count, timestamp of the first unit).
+
+    Layout: `10 01 01 <count_u32_le> <year_u16_le> <month> <day> <hour> <min> <sec> <tz_quarters_i8> ..`.
+    A reply covers one contiguous run of records only: when the strap's log has a gap after `since`,
+    the run stops there and the remainder has to be requested again from the end of the run.
+    """
+    if len(payload) < 15 or payload[:3] != b"\x10\x01\x01":
+        return None
+    count = struct.unpack_from("<I", payload, 3)[0]
+    year, month, day, hour, minute, second, tz_quarters = struct.unpack_from("<HBBBBBb", payload, 7)
+    try:
+        start = dt.datetime(
+            year,
+            month,
+            day,
+            hour,
+            minute,
+            second,
+            tzinfo=dt.timezone(dt.timedelta(minutes=15 * tz_quarters)),
+        )
+    except ValueError:
+        return None
+    return count, start
 
 
 def parse_latest_stress_13(stream_bytes: bytes) -> int | None:

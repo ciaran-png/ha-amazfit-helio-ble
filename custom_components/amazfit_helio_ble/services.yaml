@@ -1,0 +1,26 @@
+dump_sensor_log:
+  fields:
+    hours:
+      default: 24
+      selector:
+        number:
+          min: 0
+          max: 504
+          step: 0.05
+          unit_of_measurement: h
+          mode: box
+    dtype:
+      default: 1
+      selector:
+        number:
+          min: 0
+          max: 255
+          mode: box
+    timeout:
+      default: 180
+      selector:
+        number:
+          min: 5
+          max: 900
+          unit_of_measurement: s
+          mode: box

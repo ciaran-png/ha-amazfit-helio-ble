@@ -45,6 +45,7 @@ from .protocol import (
     ENDPOINT_STEPS,
     HELIO_DEFAULT_NAME,
     HUAMI_COMPANY_ID,
+    HelioMinuteSample,
     UUID_CHAR_ACTIVITY_DATA,
     UUID_CHAR_BATTERY_LEVEL,
     UUID_CHAR_CHUNKED_READ,
@@ -57,6 +58,7 @@ from .protocol import (
     build_find_band_001a,
     compute_rmssd_ms,
     parse_activity_0016,
+    parse_4b_start_header,
     parse_auth_key_hex,
     parse_battery_0029,
     parse_ble_heart_rate_measurement,
@@ -71,6 +73,12 @@ from .protocol import (
 _LOGGER = logging.getLogger(__name__)
 
 _RR_WINDOW_SECONDS = 120.0
+# A GATT write that never returns (a proxy that lost the strap without reporting it) must not freeze
+# the session: every write is bounded, and a session that hears nothing for this long is rebuilt.
+_GATT_WRITE_TIMEOUT_S = 10.0
+_STALL_FLOOR_S = 300.0
+# The per-minute log is read in contiguous runs; follow at most this many runs to reach the newest minute.
+_MINUTE_LOG_MAX_RUNS = 4
 
 
 def _build_4b_ts(when: dt.datetime) -> bytes:
@@ -134,7 +142,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._4b_packets: list[bytes] = []
 
         self._rr_window: deque[tuple[float, float]] = deque()
-        self._last_sleep_push_mono: float = 0.0
+        self._last_sleep_push_mono: float = float("-inf")
+        self._last_rx_mono: float = time.monotonic()
+        self._stall_timeout_s: float = max(_STALL_FLOOR_S, 2.0 * poll_s + 60.0)
         self._encrypted_eps: dict[int, bool] = {
             ENDPOINT_BATTERY: False,
             ENDPOINT_FIND_DEVICE: True,
@@ -270,8 +280,11 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         try:
             async with self._write_lock:
                 if client.is_connected:
-                    await client.write_gatt_char(UUID_CHAR_CHUNKED_READ, ack_bytes, response=False)
-        except (BleakError, OSError, RuntimeError) as err:
+                    await asyncio.wait_for(
+                        client.write_gatt_char(UUID_CHAR_CHUNKED_READ, ack_bytes, response=False),
+                        timeout=_GATT_WRITE_TIMEOUT_S,
+                    )
+        except (BleakError, OSError, RuntimeError, asyncio.TimeoutError) as err:
             _LOGGER.debug("Ignored chunk ACK write after disconnect: %s", err)
 
     async def _send_zepp(
@@ -285,57 +298,113 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         use_enc = self._encrypted_eps.get(endpoint, False) if encrypt is None else encrypt
         async with self._write_lock:
             for chunk in codec.encode_message(endpoint, payload, encrypt=use_enc):
-                await client.write_gatt_char(UUID_CHAR_CHUNKED_WRITE, chunk, response=False)
+                await asyncio.wait_for(
+                    client.write_gatt_char(UUID_CHAR_CHUNKED_WRITE, chunk, response=False),
+                    timeout=_GATT_WRITE_TIMEOUT_S,
+                )
 
-    async def _fetch_4b_bucket(
-        self, client: BleakClient, codec: ZeppChunkCodec, dtype: int, since: dt.datetime
-    ) -> bytes:
-        """Non-destructively read & CRC-verify a 0x004B telemetry bucket (closes with 0x03 0x00)."""
+    @property
+    def has_live_session(self) -> bool:
+        """True while an authenticated continuous-stream session is up."""
+        client = self._active_client
+        return client is not None and client.is_connected and self._active_codec is not None
+
+    async def _wait_4b_reply(self, client: BleakClient, timeout: float) -> bool:
+        """Wait for the next 0x004B reply, giving up early once `client` is no longer a live link.
+
+        A reply can never arrive from a dropped connection, and a transaction that keeps waiting on one
+        holds `_fetch_lock` against the reconnected session.
+        """
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            try:
+                await asyncio.wait_for(self._4b_event.wait(), timeout=min(1.0, remaining))
+                return True
+            except asyncio.TimeoutError:
+                if not client.is_connected:
+                    return False
+
+    async def _fetch_4b_transaction(
+        self,
+        client: BleakClient,
+        codec: ZeppChunkCodec,
+        dtype: int,
+        since: dt.datetime,
+        *,
+        start_timeout: float = 2.5,
+        complete_timeout: float = 4.5,
+        drain_s: float = 0.05,
+    ) -> dict[str, Any]:
+        """Run one non-destructive 0x004B bucket read and report every stage of it.
+
+        Closes with 0x03 0x00 so the strap's own sync cursor is preserved. `raw` holds the reassembled
+        stream only when the sequence counters and the CRC-32 both check out.
+        """
+        result: dict[str, Any] = {
+            "start_header": b"",
+            "declared_units": None,
+            "done_header": None,
+            "packets": [],
+            "duplicates": 0,
+            "seq_ok": None,
+            "crc_ok": None,
+            "raw": b"",
+            "error": None,
+        }
         self._4b_packets.clear()
         self._4b_expected_cmd = 0x01
         self._4b_event.clear()
         await self._send_zepp(
             client, codec, ENDPOINT_SENSOR_FETCH, bytes([0x01, dtype]) + _build_4b_ts(since), encrypt=False
         )
-        try:
-            await asyncio.wait_for(self._4b_event.wait(), timeout=2.5)
-        except asyncio.TimeoutError:
+        if not await self._wait_4b_reply(client, start_timeout):
             self._4b_expected_cmd = None
-            return b""
+            result["error"] = "no start reply from the strap"
+            return result
         self._4b_expected_cmd = None
         hdr = self._4b_last_hdr
+        result["start_header"] = hdr
         if len(hdr) < 7 or hdr[0] != 0x10 or hdr[1] != 0x01 or hdr[2] != 0x01:
-            return b""
+            result["error"] = "unexpected start reply from the strap"
+            return result
 
         declared_units = struct.unpack_from("<I", hdr, 3)[0]
-        body = b""
+        result["declared_units"] = declared_units
         if declared_units > 0:
             self._4b_packets.clear()
             self._4b_expected_cmd = 0x02
             self._4b_event.clear()
             await self._send_zepp(client, codec, ENDPOINT_SENSOR_FETCH, b"\x02", encrypt=False)
             done_hdr: bytes | None = None
-            try:
-                await asyncio.wait_for(self._4b_event.wait(), timeout=4.5)
+            if await self._wait_4b_reply(client, complete_timeout):
                 done_hdr = self._4b_last_hdr
-            except asyncio.TimeoutError:
-                done_hdr = None
-            finally:
-                self._4b_expected_cmd = None
+            else:
+                result["error"] = "no completion reply from the strap"
+            self._4b_expected_cmd = None
+            if not client.is_connected:
+                return result
 
             if done_hdr is not None and len(done_hdr) >= 7 and done_hdr[:3] == b"\x10\x02\x01":
+                result["done_header"] = done_hdr
                 # Allow separate GATT notify socket/proxy pipes on 00000005 to finish draining
-                await asyncio.sleep(0.05)
+                await asyncio.sleep(drain_s)
                 expected_crc = struct.unpack_from("<I", done_hdr, 3)[0]
+                packets = list(self._4b_packets)
+                result["packets"] = packets
                 assembled = bytearray()
                 seq_ok = True
                 expected_seq = 0
+                duplicates = 0
                 prev_pkt: bytes | None = None
-                for pkt in self._4b_packets:
+                for pkt in packets:
                     if not pkt:
                         seq_ok = False
                         break
                     if prev_pkt is not None and pkt == prev_pkt:
+                        duplicates += 1
                         continue
                     prev_pkt = pkt
                     if pkt[0] != (expected_seq & 0xFF):
@@ -343,12 +412,17 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         break
                     expected_seq += 1
                     assembled.extend(pkt[1:])
-                if seq_ok and expected_seq > 0:
+                seq_ok = seq_ok and expected_seq > 0
+                result["seq_ok"] = seq_ok
+                result["duplicates"] = duplicates
+                if seq_ok:
                     raw_stream = bytes(assembled)
                     actual_crc = zlib.crc32(raw_stream) & 0xFFFFFFFF
+                    result["crc_ok"] = actual_crc == expected_crc
                     if actual_crc == expected_crc:
-                        body = raw_stream
+                        result["raw"] = raw_stream
                     else:
+                        result["error"] = "CRC mismatch"
                         _LOGGER.debug(
                             "0x4B dtype=0x%02X CRC mismatch (expected 0x%08X, got 0x%08X, bytes=%d); discarding",
                             dtype,
@@ -357,24 +431,109 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                             len(raw_stream),
                         )
                 else:
+                    result["error"] = "sequence mismatch"
                     _LOGGER.debug(
                         "0x4B dtype=0x%02X sequence mismatch (units=%d, pkts=%d, seqs=%s); discarding",
                         dtype,
                         declared_units,
-                        len(self._4b_packets),
-                        [p[0] for p in self._4b_packets[:12] if p],
+                        len(packets),
+                        [p[0] for p in packets[:12] if p],
                     )
 
         self._4b_expected_cmd = 0x03
         self._4b_event.clear()
         await self._send_zepp(client, codec, ENDPOINT_SENSOR_FETCH, b"\x03\x00", encrypt=False)
-        try:
-            await asyncio.wait_for(self._4b_event.wait(), timeout=1.0)
-        except asyncio.TimeoutError:
-            pass
-        finally:
-            self._4b_expected_cmd = None
-        return body
+        await self._wait_4b_reply(client, 1.0)
+        self._4b_expected_cmd = None
+        return result
+
+    async def _fetch_4b_bucket(
+        self, client: BleakClient, codec: ZeppChunkCodec, dtype: int, since: dt.datetime
+    ) -> bytes:
+        """Non-destructively read & CRC-verify a 0x004B telemetry bucket (closes with 0x03 0x00)."""
+        result = await self._fetch_4b_transaction(client, codec, dtype, since)
+        return result["raw"]
+
+    async def _fetch_latest_minute_records(
+        self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime
+    ) -> list[HelioMinuteSample]:
+        """Read the newest per-minute records, following the log past any gap.
+
+        One 0x004B reply covers a single contiguous run of minutes. When a minute is missing from the
+        strap's log inside the look-back window, the reply stops there, so the last record of that
+        reply is not the current minute. Ask again from the end of each run until one reaches the
+        present. Returns an empty list when the present could not be reached (a failed follow-up read),
+        so the caller keeps its current state instead of applying a stale minute.
+        """
+        since = now - timedelta(minutes=30)
+        newest: list[HelioMinuteSample] = []
+        for _ in range(_MINUTE_LOG_MAX_RUNS):
+            result = await self._fetch_4b_transaction(client, codec, 0x01, since)
+            if result["declared_units"] == 0:
+                # Nothing logged at or after `since`: the run already in hand is the newest there is
+                return newest
+            run = parse_minute_records_01(result["raw"]) if result["raw"] else []
+            if not run:
+                _LOGGER.debug(
+                    "Minute log read from %s failed (%s); keeping the current state", since, result["error"]
+                )
+                return []
+            header = parse_4b_start_header(result["start_header"])
+            if header is None:
+                return run
+            newest = run
+            run_end = header[1] + timedelta(minutes=len(run))
+            if run_end >= now - timedelta(minutes=2):
+                return newest
+            if run_end <= since:
+                _LOGGER.debug("Minute log made no progress past %s; keeping the current state", since)
+                return []
+            _LOGGER.debug("Minute log run ends at %s, before the present; reading on from there", run_end)
+            since = run_end
+        _LOGGER.debug("Minute log did not reach the present in %d runs; keeping the current state", _MINUTE_LOG_MAX_RUNS)
+        return []
+
+    async def async_dump_sensor_log(
+        self, dtype: int, since: dt.datetime, timeout_s: float = 180.0
+    ) -> dict[str, Any]:
+        """Protocol-research helper: read one raw 0x004B run over the live session, non-destructively."""
+        no_session = (
+            "Reading the raw sensor log needs the live session: turn on the Continuous 1 Hz Stream switch first."
+        )
+        if not self.has_live_session:
+            raise HomeAssistantError(no_session)
+        async with self._fetch_lock:
+            client = self._active_client
+            codec = self._active_codec
+            if client is None or not client.is_connected or codec is None:
+                raise HomeAssistantError(no_session)
+            try:
+                result = await self._fetch_4b_transaction(
+                    client, codec, dtype, since, start_timeout=5.0, complete_timeout=timeout_s, drain_s=0.5
+                )
+            except (BleakError, OSError, RuntimeError) as err:
+                raise HomeAssistantError(
+                    f"Reading the raw sensor log failed: {err or type(err).__name__}"
+                ) from err
+        out: dict[str, Any] = {
+            "dtype": dtype,
+            "since": since.isoformat(),
+            "start_header": result["start_header"].hex(),
+            "declared_units": result["declared_units"],
+            "done_header": result["done_header"].hex() if result["done_header"] else None,
+            "packet_count": len(result["packets"]),
+            "duplicates": result["duplicates"],
+            "seq_ok": result["seq_ok"],
+            "crc_ok": result["crc_ok"],
+            "error": result["error"],
+            "raw_hex": result["raw"].hex(),
+        }
+        header = parse_4b_start_header(result["start_header"])
+        if header is not None:
+            out["first_unit_at"] = header[1].isoformat()
+        if result["error"] is not None and result["packets"]:
+            out["packets_hex"] = [p.hex() for p in result["packets"]]
+        return out
 
     async def _poll_extended_zepp_metrics(self, client: BleakClient, codec: ZeppChunkCodec) -> None:
         """Pull Exertion (0x0022), Worn/Intensity (0x4B/0x01), Stress (0x4B/0x13), and 1s HR log (0x4B/0x4C)."""
@@ -388,21 +547,20 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             )
             await asyncio.sleep(0.25)
 
-            raw_01 = await self._fetch_4b_bucket(client, codec, 0x01, now - timedelta(minutes=30))
-            if raw_01:
-                mins = parse_minute_records_01(raw_01)
-                if mins:
-                    latest_m = mins[-1]
-                    self.state.worn_on_wrist = latest_m.worn_on_wrist
-                    self.state.activity_state = latest_m.activity_state
-                    self.state.movement_intensity = latest_m.movement_intensity
-                    # Refresh sleep state from minute classification unless a 0x001D push arrived within 5 minutes
-                    if (time.monotonic() - self._last_sleep_push_mono) > 300.0:
-                        self.state.is_asleep = latest_m.activity_state == "sleeping"
-                    if not latest_m.worn_on_wrist:
-                        self.state.heart_rate_bpm = None
-                    elif latest_m.heart_rate_bpm is not None and not self.state.continuous_hr_enabled:
-                        self.state.heart_rate_bpm = latest_m.heart_rate_bpm
+            mins = await self._fetch_latest_minute_records(client, codec, now)
+            if mins:
+                latest_m = mins[-1]
+                self.state.worn_on_wrist = latest_m.worn_on_wrist
+                self.state.activity_state = latest_m.activity_state
+                self.state.minute_category = latest_m.category
+                self.state.movement_intensity = latest_m.movement_intensity
+                # Refresh sleep state from minute classification unless a 0x001D push arrived within 5 minutes
+                if (time.monotonic() - self._last_sleep_push_mono) > 300.0:
+                    self.state.is_asleep = latest_m.activity_state == "sleeping"
+                if not latest_m.worn_on_wrist:
+                    self.state.heart_rate_bpm = None
+                elif latest_m.heart_rate_bpm is not None and not self.state.continuous_hr_enabled:
+                    self.state.heart_rate_bpm = latest_m.heart_rate_bpm
 
             raw_13 = await self._fetch_4b_bucket(client, codec, 0x13, now - timedelta(hours=2))
             if raw_13:
@@ -448,6 +606,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 auth_done.set()
 
         def _on_chunk(_: Any, raw_ba: bytearray) -> None:
+            self._last_rx_mono = time.monotonic()
             try:
                 raw = bytes(raw_ba)
                 if not raw or raw[0] == 0x04:
@@ -515,9 +674,13 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         await client.start_notify(
             UUID_CHAR_CHUNKED_READ, _on_chunk, bluez={"use_start_notify": False}
         )
+        def _on_bulk_packet(_: Any, packet_ba: bytearray) -> None:
+            self._last_rx_mono = time.monotonic()
+            self._4b_packets.append(bytes(packet_ba))
+
         await client.start_notify(
             UUID_CHAR_ACTIVITY_DATA,
-            lambda _, b: self._4b_packets.append(bytes(b)),
+            _on_bulk_packet,
             bluez={"use_start_notify": False},
         )
         await self._send_zepp(client, codec, ENDPOINT_AUTH, auth.build_step1_pubkey_cmd(), encrypt=False)
@@ -542,6 +705,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         return codec
 
     def _on_hr_char(self, _: Any, hr_ba: bytearray) -> None:
+        self._last_rx_mono = time.monotonic()
         try:
             sample = parse_ble_heart_rate_measurement(bytes(hr_ba))
             if sample.bpm is not None:
@@ -689,6 +853,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     if codec is not None:
                         await self._send_zepp(client, codec, ENDPOINT_HEART_RATE, b"\x04\x01")
                     backoff_s = 5.0
+                    self._last_rx_mono = time.monotonic()
                     self.async_update_listeners()
 
                 while (
@@ -700,6 +865,11 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     await asyncio.sleep(1.0)
                     if self._active_codec is not None and client.is_connected:
                         await self._send_zepp(client, self._active_codec, ENDPOINT_HEART_RATE, b"\x04\x02")
+                        silent_s = time.monotonic() - self._last_rx_mono
+                        if silent_s > self._stall_timeout_s:
+                            raise BleakError(
+                                f"session stalled: nothing received from the strap for {silent_s:.0f}s"
+                            )
             except asyncio.CancelledError:
                 if client is not None and client.is_connected and self._active_codec is not None:
                     try:
