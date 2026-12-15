@@ -55,6 +55,23 @@ def describe_services(client: Any) -> str:
     return f"{len(uuids)} services: {', '.join(uuids) or 'none'}"
 
 
+def connection_carrier(client: Any) -> str | None:
+    """Best effort: the adapter or proxy that carries this client's connection.
+
+    Home Assistant's Bluetooth client wrapper keeps the scanner it connected through.
+    The last advertisement's source is not the same thing: it only says who heard the
+    strap last.
+    """
+    scanner = getattr(client, "_connected_scanner", None)
+    if scanner is None:
+        return None
+    name = getattr(scanner, "name", None)
+    source = getattr(scanner, "source", None)
+    if name and source and str(source) not in str(name):
+        return f"{name} [{source}]"
+    return str(name or source) if (name or source) else None
+
+
 async def async_reset_gatt_cache(client: Any) -> bool:
     """Clear the cached service table for this client's device. Best effort, never raises."""
     clear = getattr(client, "clear_cache", None)

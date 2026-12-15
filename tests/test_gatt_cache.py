@@ -11,6 +11,7 @@ from gatt_cache import (  # noqa: E402
     CACHE_RESET_RETRY_S,
     MAX_FAST_RETRIES,
     async_reset_gatt_cache,
+    connection_carrier,
     describe_services,
     is_missing_characteristic,
     plan_reconnect,
@@ -119,3 +120,16 @@ def test_describe_services_lists_what_the_table_holds() -> None:
         services = None
 
     assert describe_services(Empty()) == "0 services: none"
+
+
+def test_connection_carrier_names_the_scanner_that_holds_the_link() -> None:
+    class Scanner:
+        name = "hallway-proxy"
+        source = "AA:BB:CC:DD:EE:FF".replace("AA:BB:CC:DD:EE:FF", "proxy-source-id")
+
+    client = FakeClient()
+    assert connection_carrier(client) is None                      # nothing to go on: the caller falls back
+    client._connected_scanner = Scanner()
+    assert connection_carrier(client) == "hallway-proxy [proxy-source-id]"
+    Scanner.name = "hallway-proxy (proxy-source-id)"
+    assert connection_carrier(client) == "hallway-proxy (proxy-source-id)"

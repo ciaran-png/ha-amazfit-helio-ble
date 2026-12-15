@@ -35,6 +35,7 @@ from .const import (
 )
 from .gatt_cache import (
     async_reset_gatt_cache,
+    connection_carrier,
     describe_services,
     is_missing_characteristic,
     plan_reconnect,
@@ -833,13 +834,16 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         if not reset or client is None:
             return delay_s
         info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
+        carrier = connection_carrier(client) or (
+            f"{info.source} (last to hear it)" if info is not None else "an unknown adapter"
+        )
         cleared = await async_reset_gatt_cache(client)
         log = _LOGGER.warning if self._missing_char_streak == 1 else _LOGGER.debug
         log(
             "%s connected through %s (RSSI %s) but its service table has no Zepp characteristic "
             "(%s). Cached table cleared: %s. Reconnecting in %.0fs (attempt %d)",
             self.state.name,
-            info.source if info is not None else "an unknown adapter",
+            carrier,
             info.rssi if info is not None else "unknown",
             describe_services(client),
             cleared,
@@ -856,10 +860,13 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 "The strap has no live Bluetooth session to reset. Turn on the Continuous 1 Hz Stream "
                 "switch, or wait for it to reconnect."
             )
+        carrier = connection_carrier(client) or "an unknown adapter"
         cleared = await async_reset_gatt_cache(client)
         _LOGGER.info(
-            "%s: cached Bluetooth service table cleared on request (%s); reconnecting",
+            "%s: cached Bluetooth service table cleared on request (connected through %s, %s, cleared: %s); reconnecting",
             self.state.name,
+            carrier,
+            describe_services(client),
             cleared,
         )
         try:
