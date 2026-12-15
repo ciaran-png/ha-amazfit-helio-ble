@@ -28,6 +28,7 @@ PLATFORMS: list[Platform] = [
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SERVICE_DUMP_SENSOR_LOG = "dump_sensor_log"
+SERVICE_RESET_BLUETOOTH_CACHE = "reset_bluetooth_cache"
 ATTR_HOURS = "hours"
 ATTR_DTYPE = "dtype"
 ATTR_TIMEOUT = "timeout"
@@ -41,7 +42,7 @@ DUMP_SENSOR_LOG_SCHEMA = vol.Schema(
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the protocol-research action once for the whole integration."""
+    """Register the integration's actions once for the whole integration."""
 
     async def _handle_dump_sensor_log(call: ServiceCall) -> ServiceResponse:
         coordinators: list[HelioBleCoordinator] = list(hass.data.get(DOMAIN, {}).values())
@@ -67,6 +68,21 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _handle_dump_sensor_log,
         schema=DUMP_SENSOR_LOG_SCHEMA,
         supports_response=SupportsResponse.ONLY,
+    )
+
+    async def _handle_reset_bluetooth_cache(call: ServiceCall) -> None:
+        coordinators: list[HelioBleCoordinator] = list(hass.data.get(DOMAIN, {}).values())
+        if not coordinators:
+            raise ServiceValidationError("No Amazfit Helio Strap is set up.")
+        live = [c for c in coordinators if c.has_live_session]
+        for coordinator in live or coordinators[:1]:
+            await coordinator.async_reset_bluetooth_cache()
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_RESET_BLUETOOTH_CACHE,
+        _handle_reset_bluetooth_cache,
+        schema=vol.Schema({}),
     )
     return True
 

@@ -157,6 +157,7 @@ automation:
 - [`docs/02-BENCH-CAPTURE-PLAYBOOK.md`](docs/02-BENCH-CAPTURE-PLAYBOOK.md) — Five-stage bench capture & verification methodology.
 - [`tools/helio_ble_probe.py`](tools/helio_ble_probe.py) — Standalone CLI scanner, GATT inspector, `.pklg` dissector, and zero-app authenticated session tester.
 - **`amazfit_helio_ble.dump_sensor_log` action** — Returns a raw run of the strap's per-minute log as hex over the live session, without moving the strap's sync position (Developer Tools → Actions). Attach its output to a bug report when a state looks wrong.
+- **`amazfit_helio_ble.reset_bluetooth_cache` action** — Clears the cached Bluetooth service table for the strap and reconnects. Home Assistant and ESPHome Bluetooth proxies cache a device's services per adapter; if a copy is ever stored incomplete, connections through that adapter succeed but the strap's data channel is missing. The integration now detects this ("characteristic not found"), clears the cache and reconnects by itself; the action is the manual version.
 - **Security & privacy notes:**
   - Like all Home Assistant config-entry credentials, an optional `auth_key` is stored inside Home Assistant's local `.storage/core.config_entries` file; protect host backups accordingly.
   - Standard *Heart Rate Broadcast* (`0x180D` / `0x2A37`) is unauthenticated by Bluetooth SIG specification — any nearby BLE central can read broadcast BPM while that setting is enabled on the strap.

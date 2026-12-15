@@ -2,6 +2,9 @@
   "services": {
     "dump_sensor_log": {
       "service": "mdi:database-export-outline"
+    },
+    "reset_bluetooth_cache": {
+      "service": "mdi:bluetooth-settings"
     }
   }
 }

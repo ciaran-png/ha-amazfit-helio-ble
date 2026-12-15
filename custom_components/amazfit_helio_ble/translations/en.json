@@ -71,6 +71,10 @@
           "description": "Seconds to wait for the strap to finish sending."
         }
       }
+    },
+    "reset_bluetooth_cache": {
+      "name": "Reset Bluetooth cache",
+      "description": "Clears the cached Bluetooth service table for the strap and drops the live session, so the next connection reads the strap's services again. The integration does this by itself when a connection comes back without the strap's data channel; use it by hand if the strap shows connected but nothing updates."
     }
   }
 }

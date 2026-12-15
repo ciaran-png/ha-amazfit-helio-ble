@@ -24,3 +24,5 @@ dump_sensor_log:
           max: 900
           unit_of_measurement: s
           mode: box
+
+reset_bluetooth_cache:

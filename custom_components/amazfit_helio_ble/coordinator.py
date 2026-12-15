@@ -33,6 +33,12 @@ from .const import (
     UUID_CHAR_FW_REV,
     UUID_CHAR_HW_REV,
 )
+from .gatt_cache import (
+    async_reset_gatt_cache,
+    describe_services,
+    is_missing_characteristic,
+    plan_reconnect,
+)
 from .models import HelioStrapState
 from .protocol import (
     ENDPOINT_AUTH,
@@ -145,6 +151,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._last_sleep_push_mono: float = float("-inf")
         self._last_rx_mono: float = time.monotonic()
         self._stall_timeout_s: float = max(_STALL_FLOOR_S, 2.0 * poll_s + 60.0)
+        # Consecutive sessions that failed because the service table had no Zepp characteristic.
+        self._missing_char_streak: int = 0
         self._encrypted_eps: dict[int, bool] = {
             ENDPOINT_BATTERY: False,
             ENDPOINT_FIND_DEVICE: True,
@@ -783,6 +791,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             except ConfigEntryAuthFailed:
                 raise
             except Exception as err:
+                if client is not None and is_missing_characteristic(err):
+                    await async_reset_gatt_cache(client)
                 _LOGGER.debug("Helio BLE poll skipped/failed (%s): %s", self.address, err)
             finally:
                 if client is not None and client.is_connected:
@@ -808,6 +818,55 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 pass
         self._stream_task = None
 
+    async def _async_handle_session_error(
+        self, client: BleakClient | None, err: Exception, backoff_s: float
+    ) -> float:
+        """Recover from a failed session and return the delay before the next attempt.
+
+        A connection that "succeeds" but whose service table has no Zepp characteristic
+        is a stale cached table on the adapter or proxy that carried it. Clear it while
+        the link is still up (a proxy's own copy can only be cleared then) and retry soon.
+        """
+        reset, delay_s, self._missing_char_streak = plan_reconnect(
+            err, backoff_s, self._missing_char_streak
+        )
+        if not reset or client is None:
+            return delay_s
+        info = bluetooth.async_last_service_info(self.hass, self.address, connectable=True)
+        cleared = await async_reset_gatt_cache(client)
+        log = _LOGGER.warning if self._missing_char_streak == 1 else _LOGGER.debug
+        log(
+            "%s connected through %s (RSSI %s) but its service table has no Zepp characteristic "
+            "(%s). Cached table cleared: %s. Reconnecting in %.0fs (attempt %d)",
+            self.state.name,
+            info.source if info is not None else "an unknown adapter",
+            info.rssi if info is not None else "unknown",
+            describe_services(client),
+            cleared,
+            delay_s,
+            self._missing_char_streak,
+        )
+        return delay_s
+
+    async def async_reset_bluetooth_cache(self) -> None:
+        """Clear the cached service table and drop the live session; the stream then reconnects and re-reads it."""
+        client = self._active_client
+        if client is None or not client.is_connected:
+            raise HomeAssistantError(
+                "The strap has no live Bluetooth session to reset. Turn on the Continuous 1 Hz Stream "
+                "switch, or wait for it to reconnect."
+            )
+        cleared = await async_reset_gatt_cache(client)
+        _LOGGER.info(
+            "%s: cached Bluetooth service table cleared on request (%s); reconnecting",
+            self.state.name,
+            cleared,
+        )
+        try:
+            await client.disconnect()
+        except Exception:
+            pass
+
     async def _run_continuous_stream(self) -> None:
         """Maintain continuous 1 Hz heart-rate, realtime steps, and instant sleep-onset push session."""
         backoff_s = 5.0
@@ -820,6 +879,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
             client: BleakClient | None = None
             disconnected = asyncio.Event()
+            retry_delay_s = backoff_s
             try:
                 async with self._lock:
                     if self._stopping or not self.state.continuous_hr_enabled:
@@ -853,6 +913,14 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     if codec is not None:
                         await self._send_zepp(client, codec, ENDPOINT_HEART_RATE, b"\x04\x01")
                     backoff_s = 5.0
+                    retry_delay_s = backoff_s
+                    if self._missing_char_streak:
+                        _LOGGER.info(
+                            "%s session restored after %d attempt(s) with a stale service table",
+                            self.state.name,
+                            self._missing_char_streak,
+                        )
+                        self._missing_char_streak = 0
                     self._last_rx_mono = time.monotonic()
                     self.async_update_listeners()
 
@@ -883,7 +951,14 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 self.entry.async_start_reauth(self.hass)
                 break
             except Exception as err:
-                _LOGGER.debug("Continuous Helio stream reconnecting in %.0fs (%s): %s", backoff_s, self.address, err)
+                retry_delay_s = await self._async_handle_session_error(client, err, backoff_s)
+                _LOGGER.debug(
+                    "Continuous Helio stream reconnecting in %.0fs (%s): %s",
+                    retry_delay_s,
+                    self.address,
+                    err,
+                    exc_info=True,
+                )
             finally:
                 self._active_client = None
                 self._active_codec = None
@@ -894,7 +969,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         pass
 
             if self.state.continuous_hr_enabled and not self._stopping:
-                await asyncio.sleep(backoff_s)
+                await asyncio.sleep(retry_delay_s)
                 backoff_s = min(60.0, backoff_s * 2.0)
 
     async def async_set_continuous_hr(self, enabled: bool) -> None:
@@ -963,6 +1038,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 self.entry.async_start_reauth(self.hass)
                 raise HomeAssistantError(str(err)) from err
             except (BleakError, OSError, RuntimeError, TimeoutError) as err:
+                if client is not None and is_missing_characteristic(err):
+                    await async_reset_gatt_cache(client)
                 raise HomeAssistantError(f"Wrist haptic command failed: {err or type(err).__name__}") from err
             finally:
                 if client is not None and client.is_connected:
