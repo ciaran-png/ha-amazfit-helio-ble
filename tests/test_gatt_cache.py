@@ -125,7 +125,7 @@ def test_describe_services_lists_what_the_table_holds() -> None:
 def test_connection_carrier_names_the_scanner_that_holds_the_link() -> None:
     class Scanner:
         name = "hallway-proxy"
-        source = "AA:BB:CC:DD:EE:FF".replace("AA:BB:CC:DD:EE:FF", "proxy-source-id")
+        source = "proxy-source-id"
 
     client = FakeClient()
     assert connection_carrier(client) is None                      # nothing to go on: the caller falls back
