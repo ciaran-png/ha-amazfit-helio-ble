@@ -24,6 +24,7 @@
   1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 20 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and leave `auth_key` blank — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
 - **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(note: while continuous streaming is ON, Home Assistant holds the primary `0xFEE0` GATT link, so the Zepp phone app cannot sync until you flip the stream switch OFF)*.
+- **Keeps recording away from home:** The strap writes one record per minute to its own memory with nothing connected. Back in range, with an `auth_key`, its counters catch up and the stored minutes can be read with the `dump_sensor_log` action. See [Away from Home Assistant](#away-from-home-assistant).
 
 ---
 
@@ -77,6 +78,37 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
 | `Charging` | `binary_sensor` | `battery_charging` | `auth_key` | `on` when seated on the 5 V magnetic charging puck (`0x0029`) |
 | `Last Charge Level` | `sensor` | `%` | `auth_key` | Battery percentage reached on last charge (`0x0029`) |
 | `Vibrate Wrist` | `button` | action | `auth_key` | Fires a 2.5 s silent encrypted haptic buzz (`0x001A`) on your wrist |
+
+---
+
+## Away from Home Assistant
+
+The strap does not need Home Assistant, a phone or the Zepp app in range to keep recording. It writes one record per minute to its own memory (heart rate, steps, movement and the wear / sleep flag), and that log is still there when it comes back.
+
+When the strap is back in Bluetooth range:
+
+- **The integration reconnects by itself.** It is not instant: expect anything from a few seconds to several minutes, and occasionally longer.
+- **The strap's own counters catch up.** With an `auth_key`, `Steps`, `Distance` and `Active Calories` come from the strap's own daily counters (`0x0016`), so they come back at their current values, time away included.
+- **The minutes recorded while away can be read back** with the `amazfit_helio_ble.dump_sensor_log` action. It needs an `auth_key` and the **`Continuous 1 Hz Stream`** switch on, and it answers with an error until the session is back.
+
+```yaml
+action: amazfit_helio_ble.dump_sensor_log
+data:
+  hours: 3
+response_variable: strap_log
+```
+
+The reply is close to raw. `raw_hex` holds 8 bytes per minute, starting at `first_unit_at`, in the layout described in [`docs/01-WIRE-PROTOCOL-SPEC.md`](docs/01-WIRE-PROTOCOL-SPEC.md): `[category, movement_intensity, steps, avg_hr, ...]`. `category_histogram` counts the minutes per category byte. One reply is one unbroken run of minutes. The run ends at `first_unit_at` plus one minute for every 16 characters of `raw_hex`. If it stops short of now, call the action again with `hours` set to the time from the end of the run to now. Reading the log does not move the strap's sync position.
+
+In Zero-Key Broadcast Mode (no `auth_key`) only `Heart Rate` and `Battery` come back. The counters and the stored minutes need the `auth_key` session.
+
+What this does not do:
+
+- **Home Assistant's history is not backfilled.** The `Heart Rate` graph shows a gap for the time away. Those minutes are in the strap's log, not in the recorder.
+- **There is no decoded summary of an outing.** The log comes back as hex, plus a count of minutes per category byte, and decoding the rest is up to you.
+- **No route.** The strap has no GPS of its own.
+
+Checked on a Helio Strap (A2445) with outings of about 45 minutes and two hours: every minute away came back with a heart-rate value. The log has been read back about two days. How much longer the strap keeps it has not been measured.
 
 ---
 
