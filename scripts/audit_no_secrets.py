@@ -5,7 +5,7 @@ Fails (exit code 1) if ANY file in this repository contains:
   1. Raw capture / firmware / key / slicer file types (.bin, .elf, .pem, .key, .crt, .pklg, .pcap, .pcapng)
   2. JPEG EXIF / XMP / IPTC / COM metadata segments or PNG text/EXIF/timestamp chunks
   3. Local filesystem home paths (/Users/<name>, /home/<name>, C:\\Users\\<name>)
-  4. Real MAC addresses (other than all-zero 00:00:00:00:00:00), 32-hex-character BLE auth keys
+  4. Real MAC addresses (other than 00:00:00:00:00:00 and the two made-up test addresses), 32-hex-character BLE auth keys
      (other than the synthetic test vector 000102030405060708090a0b0c0d0e0f), latitude/longitude pairs,
      PEM headers, private LAN IPv4 addresses, or any value listed in an external --private-values file.
 """
@@ -26,6 +26,9 @@ FORBIDDEN_SUFFIXES = {
 }
 
 ALLOWED_SYNTHETIC_HEX32 = {
+    # Made-up keys used by the setup tests.
+    "00112233445566778899aabbccddeeff",
+    "ffeeddccbbaa99887766554433221100",
     "000102030405060708090a0b0c0d0e0f",
     "0x000102030405060708090a0b0c0d0e0f",
     "00000000000000000000000000000000",
@@ -34,7 +37,7 @@ ALLOWED_SYNTHETIC_HEX32 = {
 TEXT_PATTERNS = [
     ("Local user home path", re.compile(r"(/Users/[A-Za-z0-9._-]+|/home/[A-Za-z0-9._-]+|C:\\\\Users\\\\[A-Za-z0-9._-]+)")),
     ("PEM certificate or private key", re.compile(r"-----BEGIN [A-Z0-9 ]+-----")),
-    ("Hardware MAC address", re.compile(r"\b(?!00:00:00:00:00:00)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.I)),
+    ("Hardware MAC address", re.compile(r"\b(?!00:00:00:00:00:00|AA:BB:CC:00:11:22|AA:BB:CC:33:44:55)(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b", re.I)),
     ("Latitude/longitude pair", re.compile(r"[-+]?\d{1,2}\.\d{4,}\s*,\s*[-+]?\d{1,3}\.\d{4,}")),
     ("Private LAN IPv4 address", re.compile(r"\b(?:192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3})\b")),
 ]
