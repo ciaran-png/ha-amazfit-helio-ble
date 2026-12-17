@@ -17,6 +17,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
+from .frontend import async_register_card
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -84,6 +85,7 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _handle_reset_bluetooth_cache,
         schema=vol.Schema({}),
     )
+    await async_register_card(hass)
     return True
 
 
