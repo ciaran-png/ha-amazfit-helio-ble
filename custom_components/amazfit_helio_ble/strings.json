@@ -196,7 +196,7 @@
       "reconfigure_successful": "Done. The strap is reconnecting with the new setting."
     },
     "create_entry": {
-      "ready": "{name} is ready, with steps, stress, sleep and the wrist buzz. To add its card, edit any dashboard, choose Add card, then Helio Strap.",
+      "ready": "{name} is ready, with steps, stress, sleep and the wrist buzz. To add its card, refresh this page, edit any dashboard, choose Add card, then Helio Strap.",
       "ready_hr_only": "{name} is ready with heart rate and battery. Turn on Heart Rate Broadcast for the strap in the Zepp app. To add the key later, use Reconfigure on the integration page."
     }
   },

@@ -100,6 +100,7 @@ hide_actions: false
 
 Notes:
 - The card follows your theme, light and dark, and works in YAML dashboards too.
+- "Configuration error" where the card should be means that page was open before the install. Refresh it. In the phone app, close the app fully and open it again.
 - The heart rate line needs the History integration, which is on by default.
 - The card is not shown on Google Cast displays, because Cast does not load cards from integrations.
 - After an update, restart Home Assistant and reload the browser once to get the new card.
