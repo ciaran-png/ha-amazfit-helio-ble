@@ -522,6 +522,7 @@
       } catch (e) {
         this._history = [];
       }
+      this._histReady = true;
       this._sig.trace = null;
       this._renderTrace();
     }
@@ -555,7 +556,8 @@
       if (this._sig.trace === sig) return;
       this._traceAt = now;
       if (vals.length < 2) {
-        this._put("trace", sig, `<div class="trace-empty">The heart rate line fills in as readings come in.</div>`);
+        this._put("trace", sig, `<div class="trace-empty">${
+          this._histReady ? "The heart rate line fills in as readings come in." : "Loading the last readings"}</div>`);
         return;
       }
       const rest = this._num("resting");
