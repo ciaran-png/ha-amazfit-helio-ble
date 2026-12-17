@@ -65,6 +65,47 @@ To change the key later, open the integration and choose **Reconfigure**. If the
 
 ---
 
+## The dashboard card
+
+<p align="center">
+  <img src="docs/images/card-demo.png" width="480" alt="Demo of the Helio Strap card with invented data: heart rate 74 with a pulsing heart, a 30 minute heart rate line, steps, stress and calories, awake and on wrist, and Buzz wrist, Sync now and Live buttons">
+  <br>
+  <sub>Demo with invented data, from a test Home Assistant. Not a real strap or a real person.</sub>
+</p>
+
+The integration brings its own card. There is nothing to download and no resource to add.
+
+1. Open a dashboard, choose **Edit**, then **Add card**.
+2. Search for **Helio Strap**, or pick any of the strap's sensors and take the suggested card.
+3. The card finds the strap by itself. If you have more than one, pick it under **Strap**.
+
+What it shows:
+- Heart rate, large, with a heart that beats along while the reading is fresh.
+- A heart rate line for the last 15, 30, 60 or 120 minutes, read from Home Assistant's history, with your resting rate as a dashed line. Time the strap was off stays a gap.
+- Steps with distance, stress and active calories, then asleep or awake and on wrist.
+- **Buzz wrist**, **Sync now** and a **Live** switch for heart rate every second.
+- Tap any number to open its history.
+
+If the strap was added without its key, the card shows heart rate and battery and a row that takes you to add the key. Parts that a strap does not report, or that you turned off, are left out instead of shown empty.
+
+Settings in the card editor: **Strap**, **Name**, **Layout** (Full, or Compact for heart rate and battery only), **Heart rate history**, and **Hide the buttons**. In YAML:
+
+```yaml
+type: custom:amazfit-helio-card
+device: <device id, picked for you in the editor>
+layout: full          # or compact
+trace_minutes: "30"   # 15, 30, 60 or 120
+hide_actions: false
+```
+
+Notes:
+- The card follows your theme, light and dark, and works in YAML dashboards too.
+- The heart rate line needs the History integration, which is on by default.
+- The card is not shown on Google Cast displays, because Cast does not load cards from integrations.
+- After an update, restart Home Assistant and reload the browser once to get the new card.
+
+---
+
 ## Entities (21 Total)
 
 | Entity | Type | Unit / Class | Mode | Description |

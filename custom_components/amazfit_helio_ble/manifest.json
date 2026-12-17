@@ -23,7 +23,9 @@
   ],
   "config_flow": true,
   "dependencies": [
-    "bluetooth_adapters"
+    "bluetooth_adapters",
+    "frontend",
+    "http"
   ],
   "documentation": "https://github.com/ciaran-png/ha-amazfit-helio-ble",
   "integration_type": "device",
