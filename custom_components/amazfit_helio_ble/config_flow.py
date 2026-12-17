@@ -198,14 +198,18 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._select_address(user_input[CONF_ADDRESS])
 
         configured = self._async_current_ids(include_ignore=False)
+        nearby = [
+            info for info in async_discovered_service_info(self.hass, connectable=True) if _is_helio_discovery(info)
+        ]
         self._discovered = {
-            info.address.upper(): info
-            for info in async_discovered_service_info(self.hass, connectable=True)
-            if info.address.upper() not in configured and _is_helio_discovery(info)
+            info.address.upper(): info for info in nearby if info.address.upper() not in configured
         }
         if len(self._discovered) == 1:
             return await self._select_address(next(iter(self._discovered)))
         if not self._discovered:
+            if nearby:
+                # The only strap in view is set up already: say so now instead of searching for 30 seconds.
+                return self.async_abort(reason="already_configured")
             return await self.async_step_searching()
 
         options = [

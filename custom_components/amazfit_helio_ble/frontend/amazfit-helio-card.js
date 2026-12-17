@@ -712,9 +712,9 @@
       const fb = this._feedback;
       const b = this._busy;
       if (!unfinished && ok("buzz") && this._on("in_range") !== false)
-        btns.push(`<button class="act" data-press="buzz" aria-label="${esc(fb.buzz || "Buzz wrist")}" ${b.buzz ? "disabled" : ""}>${b.buzz ? SPINNER : ICON_VIBRATE}<span>${esc(fb.buzz || "Buzz wrist")}</span></button>`);
+        btns.push(`<button class="act" data-press="buzz" aria-label="${esc(fb.buzz || "Buzz wrist")}" title="${esc(fb.buzz || "Buzz wrist")}" ${b.buzz ? "disabled" : ""}>${b.buzz ? SPINNER : ICON_VIBRATE}<span>${esc(fb.buzz || "Buzz wrist")}</span></button>`);
       if (ok("sync"))
-        btns.push(`<button class="act" data-press="sync" aria-label="${esc(fb.sync || "Sync now")}" ${b.sync ? "disabled" : ""}>${b.sync ? SPINNER : ICON_SYNC}<span>${esc(fb.sync || "Sync now")}</span></button>`);
+        btns.push(`<button class="act" data-press="sync" aria-label="${esc(fb.sync || "Sync now")}" title="${esc(fb.sync || "Sync now")}" ${b.sync ? "disabled" : ""}>${b.sync ? SPINNER : ICON_SYNC}<span>${esc(fb.sync || "Sync now")}</span></button>`);
       let toggle = "";
       if (ok("live")) {
         const on = this._on("live");
