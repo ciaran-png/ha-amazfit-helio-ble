@@ -83,7 +83,7 @@ Settings in the card editor: **Strap**, **Name**, **Layout** (Full, or Compact f
 type: custom:amazfit-helio-card
 device: <device id, picked for you in the editor>
 layout: full          # or compact
-trace_minutes: 30     # 15, 30, 60 or 120
+trace_minutes: "30"   # 15, 30, 60 or 120
 hide_actions: false
 ```
 

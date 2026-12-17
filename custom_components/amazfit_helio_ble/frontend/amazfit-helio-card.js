@@ -7,7 +7,7 @@
   const DOMAIN = "amazfit_helio_ble";
   const TAG = "amazfit-helio-card";
   const EDITOR_DOCS = "https://github.com/ciaran-png/ha-amazfit-helio-ble#the-dashboard-card";
-  const GAP_MS = 5 * 60 * 1000;
+  const GAP_MIN_MS = 15 * 60 * 1000;
   const FRESH_MS = 2 * 60 * 1000;
 
   // How each part of the strap is found among the device's entities.
@@ -52,6 +52,9 @@
   };
 
   const BAD = new Set(["unknown", "unavailable", "", undefined, null]);
+
+  // When a value was last heard. last_reported moves even when the value repeats.
+  const seen = (s) => new Date(s.last_reported || s.last_updated).getTime();
 
   const esc = (v) =>
     String(v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
@@ -181,6 +184,9 @@
 
     set hass(hass) {
       this._hass = hass;
+      if (this._built && !this._active()) {
+        return;
+      }
       if (hass.entities !== this._entsRef || this._config?.device !== this._partsDev) {
         this._entsRef = hass.entities;
         this._partsDev = this._config?.device;
@@ -230,7 +236,7 @@
           this._update();
         }, 30000);
         this._sig = {};
-        this._update();
+        if (this._hass) this.hass = this._hass;
       } else if (!on && this._tick) {
         clearInterval(this._tick);
         this._tick = null;
@@ -308,7 +314,7 @@
       let best = 0;
       for (const k of ["heart_rate", "steps", "battery", "stress", "calories"]) {
         const s = this._st(k);
-        if (s && !BAD.has(s.state)) best = Math.max(best, new Date(s.last_updated).getTime());
+        if (s && !BAD.has(s.state)) best = Math.max(best, seen(s));
       }
       return best ? new Date(best) : undefined;
     }
@@ -417,7 +423,7 @@
       const r = this._st("in_range");
       if (inRange === false && r) return { text: `Out of range since ${this._since(new Date(r.last_changed))}`, tone: "away" };
       const hr = this._st("heart_rate");
-      if (this._on("live") && hr && !BAD.has(hr.state) && Date.now() - new Date(hr.last_updated) < 15000)
+      if (this._on("live") && hr && !BAD.has(hr.state) && Date.now() - seen(hr) < 60000)
         return { text: "Live", tone: "live" };
       const last = this._lastData();
       if (!last) return { text: "Waiting for the first sync", tone: "idle" };
@@ -455,13 +461,13 @@
       const hr = this._num("heart_rate");
       const hrS = this._st("heart_rate");
       const worn = this._on("worn");
-      const fresh = hrS && Date.now() - new Date(hrS.last_updated) < FRESH_MS;
+      const fresh = hrS && Date.now() - seen(hrS) < FRESH_MS;
       const rest = this._num("resting");
       let main;
       if (worn === false) main = `<div class="hero-word">Not on wrist</div>`;
       else if (hr === undefined) main = `<div class="hero-word">${this._parts.heart_rate ? "Waiting for heart rate" : "Heart rate not shown"}</div>`;
       else {
-        const age = hrS ? this._ago(new Date(hrS.last_updated)) : "";
+        const age = hrS ? this._ago(new Date(seen(hrS))) : "";
         main = `<button class="hero-num" data-more="heart_rate"
             aria-label="Heart rate ${Math.round(hr)} beats per minute, updated ${esc(age)}">
             <span class="bpm">${Math.round(hr)}</span><span class="unit">bpm</span></button>`;
@@ -532,7 +538,7 @@
         if (!last || t > last[0]) pts.push([t, Number.isFinite(v) && !BAD.has(hrS.state) ? v : null]);
         this._history = pts.filter((p) => p[0] >= from - 60000);
       }
-      return { from, pts: pts.filter((p) => p[0] >= from - GAP_MS) };
+      return { from, pts: pts.filter((p) => p[0] >= from - GAP_MIN_MS) };
     }
 
     _renderTrace() {
@@ -565,6 +571,11 @@
       const y = (v) => H - ((v - lo) / (hi - lo)) * H;
       // Downsample to about one point per pixel pair, then split at gaps.
       const bucket = span / 150;
+      // A gap is a missing reading, or a silence much longer than the usual spacing.
+      const steps = [];
+      for (let i = 1; i < pts.length; i++) steps.push(pts[i][0] - pts[i - 1][0]);
+      steps.sort((a, b) => a - b);
+      const GAP_MS = Math.max(GAP_MIN_MS, 3 * (steps[Math.floor(steps.length / 2)] || 0));
       const segs = [];
       let seg = [];
       let prevT = null;
@@ -593,7 +604,7 @@
       if (seg.length) segs.push(seg);
       // Extend the last segment to now while the value is fresh.
       const lastSeg = segs[segs.length - 1];
-      if (lastSeg && now - lastSeg[lastSeg.length - 1].t < GAP_MS) {
+      if (lastSeg && this._num("heart_rate") !== undefined && now - lastSeg[lastSeg.length - 1].t < GAP_MS) {
         const l = lastSeg[lastSeg.length - 1];
         lastSeg.push({ t: now, sum: l.sum / l.n, n: 1 });
       }
@@ -741,7 +752,9 @@
         this._feedback[key] = done;
         this._live.textContent = done === "Buzzed" ? "Your wrist buzzed." : "Sync finished.";
       } catch (e) {
-        this._feedback.error = (e && e.message) || "Could not reach the strap. Bring it closer and try again.";
+        // The raw error can carry addresses and technical words; say it plainly.
+        this._feedback.error =
+          key === "buzz" ? "Could not buzz the strap. Bring it closer and try again." : "Could not reach the strap. Bring it closer and try again.";
         this._live.textContent = this._feedback.error;
       }
       this._busy[key] = false;
@@ -752,7 +765,7 @@
         this._feedback = {};
         this._sig.actions = null;
         this._renderActions();
-      }, 2500);
+      }, this._feedback.error ? 8000 : 2500);
     }
 
     async _toggle(key) {
@@ -761,7 +774,7 @@
       try {
         await this._hass.callService("switch", "toggle", { entity_id: id });
       } catch (e) {
-        this._feedback.error = (e && e.message) || "Could not change that. Try again.";
+        this._feedback.error = "Could not change Live. Try again.";
         this._sig.actions = null;
         this._renderActions();
       }
@@ -868,7 +881,7 @@
     [data-layout="compact"] .hero { min-height: 0; gap: 8px; }
     [data-layout="compact"] .bpm { font-size: var(--ha-font-size-4xl, 32px); }
     [data-layout="compact"] .heart .h { width: 22px; height: 22px; }
-    [data-layout="compact"] .hero-word { font-size: var(--ha-font-size-l, 16px); }
+    [data-layout="compact"] .hero-word { font-size: var(--ha-font-size-l, 16px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
     [data-layout="compact"] .trace, [data-layout="compact"] .stats, [data-layout="compact"] .chips,
     [data-layout="compact"] .actions, [data-layout="compact"] .setup { display: none; }
     .trace:empty, .stats:empty, .chips:empty, .actions:empty { display: none; }
@@ -944,7 +957,9 @@
       documentationURL: EDITOR_DOCS,
       getEntitySuggestion: (hass, entityId) => {
         const e = hass && hass.entities && hass.entities[entityId];
-        return e && e.platform === DOMAIN && e.device_id ? { config: { type: `custom:${TAG}`, device: e.device_id } } : null;
+        return e && e.platform === DOMAIN && e.device_id
+          ? { config: { type: `custom:${TAG}`, device: e.device_id, layout: "full", trace_minutes: "30" } }
+          : null;
       },
     });
   }

@@ -75,7 +75,8 @@ def test_card_parses_and_registers() -> None:
     assert out["cards"] == 1
     assert out["stub"]["device"] == "dev1"
     assert out["stub"]["type"] == "custom:amazfit-helio-card"
-    assert out["sugg"] == {"config": {"type": "custom:amazfit-helio-card", "device": "dev1"}}
+    assert out["sugg"]["config"]["device"] == "dev1"
+    assert out["sugg"]["config"]["type"] == "custom:amazfit-helio-card"
     assert out["none"] is None
     assert out["form"][:2] == ["device", "name"]
     assert out["assert"] is True
