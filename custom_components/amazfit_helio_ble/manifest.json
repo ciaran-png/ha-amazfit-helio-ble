@@ -25,7 +25,8 @@
   "dependencies": [
     "bluetooth_adapters",
     "frontend",
-    "http"
+    "http",
+    "lovelace"
   ],
   "documentation": "https://github.com/ciaran-png/ha-amazfit-helio-ble",
   "integration_type": "device",

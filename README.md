@@ -52,7 +52,7 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
    - **Sign in to Zepp once (recommended).** Enter the email and password you use in the Zepp app. Home Assistant signs in, reads your strap's key, signs out, and forgets the password. It then checks the key with the strap before saving anything. This turns on every sensor.
    - **I already have the key.** Paste the 32-character key from Gadgetbridge or [`huami-token`](https://codeberg.org/argrento/huami-token). It is checked with the strap the same way.
    - **Heart rate and battery only.** No key. Turn on **Heart Rate Broadcast** for the strap in the Zepp app.
-4. Done. To add the card, edit a dashboard, choose **Add card**, then **Helio Strap**.
+4. Last, Home Assistant offers to put the strap's card on a dashboard. Pick one, or **Not now**. The card goes at the end of that dashboard, and the done screen says where. Only dashboards you have edited yourself are offered, so a dashboard Home Assistant builds for you is never replaced.
 
 To add or change the key later, open the integration, then the three-dot menu on the row with the gear, and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
 
@@ -73,11 +73,15 @@ To add or change the key later, open the integration, then the three-dot menu on
   <sub>Demo with invented data, from a test Home Assistant. Not a real strap or a real person.</sub>
 </p>
 
-The integration brings its own card. There is nothing to download and no resource to add.
+The integration brings its own card. There is nothing to download. When the strap is set up, it adds the card to **Settings > Dashboards > Resources** by itself (one entry, updated on each version, removed with the last strap). If your resources are set in YAML, it loads the card another way instead.
 
-1. Open a dashboard, choose **Edit**, then **Add card**.
-2. Search for **Helio Strap**, or pick any of the strap's sensors and take the suggested card.
+If you chose a dashboard during setup, the card is already at the end of it. To add it yourself:
+
+1. Open a dashboard, choose **Edit**, then **Add card**. It opens on **By entity**.
+2. Pick any of the strap's sensors. The cards for it appear on the right: scroll down past **Suggestions** to **Helio Strap** under **Community**, and choose it. Or choose **By card** and search for **Helio Strap**.
 3. The card finds the strap by itself. If you have more than one, pick it under **Strap**.
+
+**When to refresh.** A browser tab reads the card list once, the first time it shows a dashboard. If the tab showed a dashboard (or was opened at the main address, which starts on one) before the strap was set up, refresh it once. A tab that stayed in Settings until setup finished needs no refresh. With resources set in YAML, every tab that was open during setup needs one refresh.
 
 What it shows:
 - Heart rate, large, with a heart that beats along while the reading is fresh.
@@ -102,7 +106,7 @@ Notes:
 - The card follows your theme, light and dark, and works in YAML dashboards too.
 - "Configuration error" where the card should be means that page was open before the install. Refresh it. In the phone app, close the app fully and open it again.
 - The heart rate line needs the History integration, which is on by default.
-- The card is not shown on Google Cast displays, because Cast does not load cards from integrations.
+- Google Cast displays load dashboard resources, so the card should show there in the default setup. This has not been tried. With resources set in YAML, Cast does not get the card.
 - After an update, restart Home Assistant and reload the browser once to get the new card.
 
 ---

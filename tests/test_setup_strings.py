@@ -14,7 +14,7 @@ from migration import migrate_key_to_data
 
 STRINGS = json.loads((COMP / "strings.json").read_text())
 FLOW_SRC = (COMP / "config_flow.py").read_text()
-FLOW_PLACEHOLDERS = {"name", "tries_left", "bluetooth_url", "short"}
+FLOW_PLACEHOLDERS = {"dashboard", "name", "tries_left", "bluetooth_url", "short"}
 
 
 def test_strings_match_english_translation() -> None:
@@ -80,3 +80,14 @@ def test_migration_leaves_data_only_entries_alone() -> None:
     data = {"address": "AA:BB:CC:00:11:22", "auth_key": "00112233445566778899aabbccddeeff"}
     assert migrate_key_to_data(data, {}) == (data, {})
     assert migrate_key_to_data({"address": "x"}, {})[0]["auth_key"] == ""
+
+
+def test_every_done_screen_has_card_variants() -> None:
+    done = STRINGS["config"]["create_entry"]
+    for base in ("ready", "ready_hr_only"):
+        assert "{dashboard}" in done[f"{base}_card"]
+        assert "{dashboard}" in done[f"{base}_card_failed"]
+        assert "Community" in done[base] and "By card" in done[base]
+    step = STRINGS["config"]["step"]["add_card"]
+    assert step["data"]["dashboard"] and step["data_description"]["dashboard"]
+    assert STRINGS["selector"]["add_card"]["options"]["not_now"] == "Not now"

@@ -21,7 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
-from .frontend import async_register_card
+from .frontend import async_register_card, async_unregister_card
 from .migration import migrate_key_to_data
 
 PLATFORMS: list[Platform] = [
@@ -109,6 +109,8 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Amazfit Helio Strap from a config entry."""
+    # Puts the card resource back if the last strap was removed and a new one added in this run.
+    await async_register_card(hass)
     coordinator = HelioBleCoordinator(hass, entry)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await coordinator.async_start()
@@ -133,3 +135,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if unload_ok:
         hass.data[DOMAIN].pop(entry.entry_id, None)
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """The last strap removed takes its dashboard resource with it."""
+    await async_unregister_card(hass, entry.entry_id)

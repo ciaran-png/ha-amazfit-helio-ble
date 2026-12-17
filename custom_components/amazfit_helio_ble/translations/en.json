@@ -174,6 +174,16 @@
           "paste_key": "I already have the key",
           "heart_rate_only": "Heart rate and battery only for now"
         }
+      },
+      "add_card": {
+        "title": "Add the card to a dashboard?",
+        "description": "Put the {name} card on a dashboard now. It goes at the end, and you can move or remove it later.",
+        "data": {
+          "dashboard": "Dashboard"
+        },
+        "data_description": {
+          "dashboard": "Only dashboards you have edited yourself are listed. Choose Not now to skip this."
+        }
       }
     },
     "progress": {
@@ -196,8 +206,12 @@
       "reconfigure_successful": "Done. The strap is reconnecting with the new setting."
     },
     "create_entry": {
-      "ready": "{name} is ready, with steps, stress, sleep and the wrist buzz. To add its card, refresh this page, edit any dashboard, choose Add card, then Helio Strap.",
-      "ready_hr_only": "{name} is ready with heart rate and battery. Turn on Heart Rate Broadcast for the strap in the Zepp app. To add the key later, use Reconfigure on the integration page."
+      "ready": "{name} is ready, with steps, stress, sleep and the wrist buzz. To add its card, open a dashboard, choose Edit, then Add card. Pick any of the strap's sensors, then scroll the suggestions down to Helio Strap under Community. Or choose By card and search for Helio Strap. If this browser tab showed a dashboard before setup, refresh the page first.",
+      "ready_card": "{name} is ready, with steps, stress, sleep and the wrist buzz. Its card is at the end of the {dashboard} dashboard. If this browser tab showed a dashboard before setup, refresh the page once.",
+      "ready_card_failed": "{name} is ready, with steps, stress, sleep and the wrist buzz. The card could not be added to {dashboard}. To add its card, open a dashboard, choose Edit, then Add card. Pick any of the strap's sensors, then scroll the suggestions down to Helio Strap under Community. Or choose By card and search for Helio Strap. If this browser tab showed a dashboard before setup, refresh the page first.",
+      "ready_hr_only": "{name} is ready with heart rate and battery. Turn on Heart Rate Broadcast for the strap in the Zepp app. To add the key later, use Reconfigure on the integration page.\n\nTo add its card, open a dashboard, choose Edit, then Add card. Pick any of the strap's sensors, then scroll the suggestions down to Helio Strap under Community. Or choose By card and search for Helio Strap. If this browser tab showed a dashboard before setup, refresh the page first.",
+      "ready_hr_only_card": "{name} is ready with heart rate and battery. Turn on Heart Rate Broadcast for the strap in the Zepp app. To add the key later, use Reconfigure on the integration page.\n\nIts card is at the end of the {dashboard} dashboard. If this browser tab showed a dashboard before setup, refresh the page once.",
+      "ready_hr_only_card_failed": "{name} is ready with heart rate and battery. Turn on Heart Rate Broadcast for the strap in the Zepp app. To add the key later, use Reconfigure on the integration page.\n\nThe card could not be added to {dashboard}. To add its card, open a dashboard, choose Edit, then Add card. Pick any of the strap's sensors, then scroll the suggestions down to Helio Strap under Community. Or choose By card and search for Helio Strap. If this browser tab showed a dashboard before setup, refresh the page first."
     }
   },
   "options": {
@@ -311,6 +325,13 @@
     "reset_bluetooth_cache": {
       "name": "Reset Bluetooth cache",
       "description": "Clears the cached Bluetooth service table for the strap and drops the live session, so the next connection reads the strap's services again. The integration does this by itself when a connection comes back without the strap's data channel; use it by hand if the strap shows connected but nothing updates."
+    }
+  },
+  "selector": {
+    "add_card": {
+      "options": {
+        "not_now": "Not now"
+      }
     }
   }
 }

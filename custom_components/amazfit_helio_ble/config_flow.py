@@ -44,6 +44,7 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
+from .card_setup import NOT_NOW, async_dashboard_choices, async_finish_card, pick_default
 from .const import (
     CONF_AUTH_KEY,
     CONF_CONTINUOUS_HR,
@@ -54,6 +55,7 @@ from .const import (
     MAX_POLL_INTERVAL,
     MIN_POLL_INTERVAL,
 )
+from .frontend import CARD_TYPE, async_register_card
 from .key_check import async_check_auth_key
 from .protocol import (
     HELIO_DEFAULT_NAME,
@@ -77,6 +79,7 @@ SEARCH_TIMEOUT_S = 30
 CONF_ZEPP_DEVICE = "zepp_device"
 SETUP_URL_BLUETOOTH = "https://my.home-assistant.io/redirect/config_flow_start/?domain=bluetooth"
 MENU_KEY_CHOICES = ["zepp_sign_in", "paste_key", "heart_rate_only"]
+CONF_DASHBOARD = "dashboard"
 ZEPP_FAILURES = (
     "invalid_auth",
     "invalid_auth_tries",
@@ -126,6 +129,9 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
         self._task: asyncio.Task[Any] | None = None
         self._check_result: str | None = None
         self._entry_paused: bool = False
+        # Dashboards offered for the card, and the one picked (first setup only).
+        self._card_choices: list[tuple[str, str]] | None = None
+        self._card_dashboard: str | None = None
 
     @staticmethod
     @callback
@@ -182,6 +188,8 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # ---------------------------------------------------------------- discovery
     async def async_step_bluetooth(self, discovery_info: BluetoothServiceInfoBleak) -> ConfigFlowResult:
+        # A strap found at boot starts here before any entry exists, so load the card now.
+        await async_register_card(self.hass)
         if not _is_helio_discovery(discovery_info):
             return self.async_abort(reason="not_supported")
         await self.async_set_unique_id(discovery_info.address.upper())
@@ -194,6 +202,8 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self.async_step_choose()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        if user_input is None:
+            await async_register_card(self.hass)
         if (abort := self._bluetooth_abort()) is not None:
             return abort
         if user_input is not None:
@@ -502,12 +512,52 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
                 options=options,
                 reason="reauth_successful" if self.source == SOURCE_REAUTH else "reconfigure_successful",
             )
+        if self._card_choices is None:
+            self._card_choices = await async_dashboard_choices(self.hass)
+            if self._card_choices:
+                return await self.async_step_add_card()
+        return self._create_entry()
+
+    async def async_step_add_card(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Last, optional step of a first setup: put the card on a dashboard."""
+        assert self._card_choices
+        if user_input is not None:
+            self._card_dashboard = user_input[CONF_DASHBOARD]
+            return self._create_entry()
+        options = [SelectOptionDict(value=key, label=title) for key, title in self._card_choices]
+        options.append(SelectOptionDict(value=NOT_NOW, label="Not now"))
+        return self.async_show_form(
+            step_id="add_card",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_DASHBOARD, default=pick_default(self._card_choices)): SelectSelector(
+                        SelectSelectorConfig(
+                            options=options, mode=SelectSelectorMode.LIST, translation_key="add_card"
+                        )
+                    )
+                }
+            ),
+            last_step=True,
+            description_placeholders=self._placeholders(),
+        )
+
+    def _create_entry(self) -> ConfigFlowResult:
+        assert self._address is not None
+        key = self._key or ""
         return self.async_create_entry(
             title=self._name,
             data={CONF_ADDRESS: self._address, CONF_AUTH_KEY: key, CONF_CONTINUOUS_HR: False},
             description="ready" if key else "ready_hr_only",
             description_placeholders=self._placeholders(),
         )
+
+    async def async_on_create_entry(self, result: ConfigFlowResult) -> ConfigFlowResult:
+        """The entry is set up and its device exists: add the card if asked. Never fails setup."""
+        try:
+            return await async_finish_card(self.hass, result, self._card_dashboard, CARD_TYPE)
+        except Exception:  # noqa: BLE001
+            _LOGGER.warning("Could not add the card", exc_info=True)
+            return result
 
 
 def _make_zepp_failed_step(code: str):
