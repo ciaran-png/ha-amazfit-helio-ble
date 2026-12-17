@@ -255,6 +255,9 @@
       },
       "rssi": {
         "name": "Signal Strength"
+      },
+      "last_sync": {
+        "name": "Last Sync"
       }
     },
     "binary_sensor": {

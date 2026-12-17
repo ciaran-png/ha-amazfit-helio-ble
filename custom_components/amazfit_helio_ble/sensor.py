@@ -31,7 +31,7 @@ from .protocol import ACTIVITY_STATE_OPTIONS
 
 @dataclass(frozen=True, kw_only=True)
 class HelioSensorDescription(SensorEntityDescription):
-    value_fn: Callable[[HelioStrapState], int | float | str | None]
+    value_fn: Callable[[HelioStrapState], Any]
     attrs_fn: Callable[[HelioStrapState], dict[str, Any] | None] | None = None
     requires_auth: bool = False
 
@@ -147,6 +147,14 @@ SENSORS: tuple[HelioSensorDescription, ...] = (
         value_fn=lambda s: s.last_charge_pct,
     ),
     HelioSensorDescription(
+        key="last_sync",
+        name="Last Sync",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:sync",
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda s: s.last_sync,
+    ),
+    HelioSensorDescription(
         key="rssi",
         name="Signal Strength",
         device_class=SensorDeviceClass.SIGNAL_STRENGTH,
@@ -183,7 +191,7 @@ class HelioBleSensor(HelioBleEntity, SensorEntity):
         self.entity_description = desc
 
     @property
-    def native_value(self) -> int | float | str | None:
+    def native_value(self) -> Any:
         return self.entity_description.value_fn(self.coordinator.state)
 
     @property

@@ -1,6 +1,7 @@
 """State model for the Amazfit Helio Strap BLE integration."""
 from __future__ import annotations
 
+import datetime as dt
 from dataclasses import dataclass
 
 
@@ -18,6 +19,8 @@ class HelioStrapState:
     rssi: int | None = None
     in_range: bool = False
     authenticated: bool = False
+    # Time of the last successful read from the strap (poll or live stream session).
+    last_sync: dt.datetime | None = None
     continuous_hr_enabled: bool = False
 
     heart_rate_bpm: int | None = None

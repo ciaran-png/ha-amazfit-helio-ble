@@ -756,6 +756,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_BATTERY, b"\x03")
                         await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_STEPS, b"\x03")
                         await self._poll_extended_zepp_metrics(self._active_client, self._active_codec)
+                        self.state.last_sync = dt_util.utcnow()
                     except ConfigEntryAuthFailed:
                         raise
                     except Exception as err:
@@ -783,6 +784,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
                 if self._auth_key is not None:
                     await self._setup_zepp_session(client, full_poll=True)
+                    self.state.last_sync = dt_util.utcnow()
                 else:
                     await client.start_notify(
                         UUID_CHAR_HEART_RATE_MEAS,
@@ -790,6 +792,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         bluez={"use_start_notify": False},
                     )
                     await asyncio.sleep(4.0)
+                    self.state.last_sync = dt_util.utcnow()
             except ConfigEntryAuthFailed:
                 raise
             except Exception as err:
