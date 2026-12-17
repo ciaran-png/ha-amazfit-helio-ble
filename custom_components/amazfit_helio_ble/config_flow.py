@@ -77,6 +77,15 @@ SEARCH_TIMEOUT_S = 30
 CONF_ZEPP_DEVICE = "zepp_device"
 SETUP_URL_BLUETOOTH = "https://my.home-assistant.io/redirect/config_flow_start/?domain=bluetooth"
 MENU_KEY_CHOICES = ["zepp_sign_in", "paste_key", "heart_rate_only"]
+ZEPP_FAILURES = (
+    "invalid_auth",
+    "invalid_auth_tries",
+    "cannot_reach_zepp",
+    "rate_limited",
+    "zepp_changed",
+    "no_devices",
+    "no_key_on_account",
+)
 
 
 def _is_helio_discovery(info: BluetoothServiceInfoBleak) -> bool:
@@ -304,10 +313,6 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             )
             return await self.async_step_fetching_key()
 
-        errors: dict[str, str] = {}
-        if self._zepp_error:
-            errors["base"] = self._zepp_error
-            self._zepp_error = None
         return self.async_show_form(
             step_id="zepp_sign_in",
             data_schema=vol.Schema(
@@ -320,7 +325,6 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
                     ),
                 }
             ),
-            errors=errors,
             description_placeholders=self._placeholders(),
             last_step=False,
         )
@@ -363,10 +367,20 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         self._task = None
         if self._zepp_error:
-            return self.async_show_progress_done(next_step_id="zepp_sign_in")
+            code = self._zepp_error if self._zepp_error in ZEPP_FAILURES else "cannot_reach_zepp"
+            self._zepp_error = None
+            return self.async_show_progress_done(next_step_id=f"zepp_failed_{code}")
         if self._key is None and self._zepp_devices:
             return self.async_show_progress_done(next_step_id="pick_zepp_device")
         return self.async_show_progress_done(next_step_id="checking_key")
+
+    async def _zepp_failed(self, code: str) -> ConfigFlowResult:
+        """Every Zepp failure lands on a menu, so the way forward is on the same screen."""
+        return self.async_show_menu(
+            step_id=f"zepp_failed_{code}",
+            menu_options=MENU_KEY_CHOICES,
+            description_placeholders=self._placeholders(),
+        )
 
     async def async_step_pick_zepp_device(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         by_address = {d.address: d for d in self._zepp_devices}
@@ -484,6 +498,18 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             description="ready" if key else "ready_hr_only",
             description_placeholders=self._placeholders(),
         )
+
+
+def _make_zepp_failed_step(code: str):
+    async def _step(self: AmazfitHelioBleConfigFlow, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        return await self._zepp_failed(code)
+
+    _step.__name__ = f"async_step_zepp_failed_{code}"
+    return _step
+
+
+for _code in ZEPP_FAILURES:
+    setattr(AmazfitHelioBleConfigFlow, f"async_step_zepp_failed_{_code}", _make_zepp_failed_step(_code))
 
 
 class AmazfitHelioBleOptionsFlow(OptionsFlow):

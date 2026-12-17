@@ -63,12 +63,12 @@
         },
         "data_description": {
           "username": "The email of the Zepp account your strap is paired with.",
-          "password": "If you sign in to Zepp with Google or Apple, this will not work. Go back and choose I already have the key, or add a password to your account in the Zepp app."
+          "password": "If you sign in to Zepp with Google or Apple, this will not work. Add a password to your account in the Zepp app, or paste the key instead."
         }
       },
       "pick_zepp_device": {
         "title": "Which device is this strap?",
-        "description": "Your Zepp account has no device that matches the strap Home Assistant found (ending in {short}). If the strap was reset, its name changed. Pick it from your account below. Home Assistant checks the key with the strap before saving.",
+        "description": "None of the devices on your Zepp account matches the strap Home Assistant found (ending in {short}). If the strap was reset, it shows up under a new code. Pick it below. Home Assistant checks the key with the strap before saving.",
         "data": {
           "zepp_device": "Device on your Zepp account"
         },
@@ -111,6 +111,69 @@
       },
       "checking_key": {
         "title": "Checking the key"
+      },
+      "zepp_failed_invalid_auth": {
+        "title": "That sign-in did not work",
+        "description": "That email and password did not work. Check them in the Zepp app, then try again.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
+      },
+      "zepp_failed_invalid_auth_tries": {
+        "title": "That sign-in did not work",
+        "description": "That email and password did not work. You have {tries_left} tries left before Zepp may pause sign-in for a while. Check them in the Zepp app, then try again.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
+      },
+      "zepp_failed_cannot_reach_zepp": {
+        "title": "Could not reach Zepp",
+        "description": "Could not reach Zepp. Check the internet connection and try again. Or paste the key if you have it.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
+      },
+      "zepp_failed_rate_limited": {
+        "title": "Zepp is busy",
+        "description": "Zepp is limiting sign-ins right now. Wait a few minutes and try again.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
+      },
+      "zepp_failed_zepp_changed": {
+        "title": "Zepp sign-in is not working right now",
+        "description": "Zepp did not accept the sign-in request. Zepp may have changed how sign-in works. Paste the key if you have it, or try again later.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
+      },
+      "zepp_failed_no_devices": {
+        "title": "No devices on this account",
+        "description": "This Zepp account has no paired devices. Pair the strap in the Zepp app with this account, let it sync, then try again.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
+      },
+      "zepp_failed_no_key_on_account": {
+        "title": "Zepp has no key for this strap yet",
+        "description": "Zepp has no key for this strap yet. Open the Zepp app, let the strap sync once, then try again.",
+        "menu_options": {
+          "zepp_sign_in": "Try again",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only for now"
+        }
       }
     },
     "progress": {
@@ -119,13 +182,6 @@
       "checking_key": "Checking the key with your strap. Keep it near a Bluetooth adapter or proxy. This can take up to a minute."
     },
     "error": {
-      "invalid_auth": "That email and password did not work. Check them in the Zepp app, then try again.",
-      "invalid_auth_tries": "That email and password did not work. You have {tries_left} tries left before Zepp may pause sign-in for a while. Check them in the Zepp app, then try again.",
-      "cannot_reach_zepp": "Could not reach Zepp. Check the internet connection and try again, or go back and choose I already have the key.",
-      "rate_limited": "Zepp is limiting sign-ins right now. Wait a few minutes and try again.",
-      "zepp_changed": "Zepp did not accept the sign-in request. Zepp may have changed how sign-in works. Go back and choose I already have the key, or try again later.",
-      "no_devices": "This Zepp account has no paired devices. Pair the strap in the Zepp app with this account, let it sync, then try again.",
-      "no_key_on_account": "Zepp has no key for this strap yet. Open the Zepp app, let the strap sync once, then try again.",
       "invalid_auth_key": "The key should be 32 characters from 0 to 9 and a to f. Check for a missing or extra character."
     },
     "abort": {
@@ -139,8 +195,8 @@
       "reconfigure_successful": "Done. {name} is reconnecting with the new setting."
     },
     "create_entry": {
-      "ready": "{name} is ready. Steps, stress, sleep and the wrist buzz are on. To add its card, open a dashboard, choose Edit, then Add card, and pick Helio Strap. The card is also suggested when you pick any of the strap's sensors.",
-      "ready_hr_only": "{name} is ready with heart rate and battery. Heart rate needs Heart Rate Broadcast turned on for the strap in the Zepp app. To add its card, open a dashboard, choose Edit, then Add card, and pick Helio Strap. Add the key any time from the device page with Reconfigure."
+      "ready": "{name} is ready, with steps, stress, sleep and the wrist buzz. To add its card, edit any dashboard, choose Add card, then Helio Strap.",
+      "ready_hr_only": "{name} is ready with heart rate and battery. Turn on Heart Rate Broadcast for the strap in the Zepp app. To add the key later, use Reconfigure on the integration page."
     }
   },
   "options": {

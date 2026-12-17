@@ -29,11 +29,13 @@ def test_every_step_and_key_used_in_code_has_text() -> None:
         assert action in cfg["progress"], action
     for reason in re.findall(r'reason="([a-z_]+)"', FLOW_SRC):
         assert reason in cfg["abort"], reason
-    for err in re.findall(r'"(invalid_[a-z_]+|cannot_reach_zepp|no_key_on_account)"', FLOW_SRC):
-        assert err in cfg["error"], err
-    for code in ("invalid_auth", "rate_limited", "zepp_changed", "no_devices", "cannot_reach_zepp"):
-        assert code in cfg["error"], code
-    for menu_step in ("choose", "reauth_confirm", "reconfigure", "key_rejected"):
+    assert "invalid_auth_key" in cfg["error"]
+    failures = re.search(r"ZEPP_FAILURES = \(([^)]*)\)", FLOW_SRC).group(1)
+    codes = re.findall(r'"([a-z_]+)"', failures)
+    assert {"invalid_auth", "rate_limited", "zepp_changed", "no_devices", "cannot_reach_zepp"} <= set(codes)
+    for code in codes:
+        assert f"zepp_failed_{code}" in cfg["step"], code
+    for menu_step in ("choose", "reauth_confirm", "reconfigure", "key_rejected", *(f"zepp_failed_{c}" for c in codes)):
         assert set(cfg["step"][menu_step]["menu_options"]) == {"zepp_sign_in", "paste_key", "heart_rate_only"}
 
 

@@ -2,7 +2,7 @@
 
 <p align="center">
   <b>100% local Bluetooth Low Energy integration for the screenless Amazfit Helio Strap (<code>Model A2445</code>)</b><br>
-  <sub>Zero cloud polling · Zero subscription · Works directly over Home Assistant Bluetooth & ESPHome BLE Proxies</sub>
+  <sub>Zero cloud polling (one optional Zepp sign-in at setup) · Zero subscription · Works directly over Home Assistant Bluetooth & ESPHome BLE Proxies</sub>
 </p>
 
 <p align="center">
@@ -22,7 +22,7 @@
 - **20 local entities (18 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
 - **Two flexible operating modes:**
   1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 20 entities, sleep/wake events, and silent wrist haptics.
-  2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and leave `auth_key` blank — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
+  2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and choose **Heart rate and battery only** at setup — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
 - **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(note: while continuous streaming is ON, Home Assistant holds the primary `0xFEE0` GATT link, so the Zepp phone app cannot sync until you flip the stream switch OFF)*.
 - **Keeps recording away from home:** The strap writes one record per minute to its own memory with nothing connected. Back in range, with an `auth_key`, its counters catch up and the stored minutes can be read with the `dump_sensor_log` action. See [Away from Home Assistant](#away-from-home-assistant).
 
@@ -44,13 +44,24 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
 
 ---
 
-## Getting Your Optional 16-Byte Local `auth_key`
+## Set up
 
-- **Skip this step** if you only want live **Heart Rate**, **HRV**, **Battery %**, and **Bluetooth Presence** — simply enable **Device → Helio Strap → Heart Rate Broadcast** in the Zepp app and leave the Auth Key field blank during setup.
-- **For all 20 entities (Steps, Distance, Calories, Stress, Daily Exertion, Worn-on-Wrist, Sleep/Wake detection, and Silent Wrist Haptic Buzz) with the Zepp app closed:**
-  1. Pair the Helio Strap once in the Zepp app using an email/password Zepp account.
-  2. Run the open-source [`huami-token`](https://codeberg.org/argrento/huami-token) CLI once on your computer to read the static 16-byte BLE pairing key (`32` hex characters) assigned to your strap.
-  3. Close or uninstall the Zepp app on your phone (so it doesn't hold the primary `0xFEE0` GATT link) and paste that 32-hex-character key into the **Amazfit Helio Strap** integration setup (or **Configure** options) in Home Assistant. That key remains valid in the strap's flash until a factory reset, with zero further cloud contact.
+1. Charge the strap and keep it near a Bluetooth adapter or proxy that can connect.
+2. Open **Settings > Devices and services**. The strap shows up under **Discovered**. Choose **Add**.
+3. Pick one of three ways:
+   - **Sign in to Zepp once (recommended).** Enter the email and password you use in the Zepp app. Home Assistant signs in, reads your strap's key, signs out, and forgets the password. It then checks the key with the strap before saving anything. This turns on every sensor.
+   - **I already have the key.** Paste the 32-character key from Gadgetbridge or [`huami-token`](https://codeberg.org/argrento/huami-token). It is checked with the strap the same way.
+   - **Heart rate and battery only.** No key. Turn on **Heart Rate Broadcast** for the strap in the Zepp app.
+4. Done. To add the card, edit a dashboard, choose **Add card**, then **Helio Strap**.
+
+To change the key later, open the integration and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
+
+**About the Zepp sign-in.** This is the only time the integration talks to the internet, and only if you pick it.
+- Only the strap key is kept. The email, password and account tokens are used once, sent only to Zepp's own servers, and never saved, logged or shown in diagnostics.
+- It works for Zepp accounts with an email and password. If you sign in to Zepp with Google or Apple, add a password to your account in the Zepp app, or paste the key instead.
+- It copies what the Zepp app does to sign in. Zepp has changed this before, and may again; if sign-in stops working, the paste option always works. The Zepp app on your phone may ask you to sign in again afterwards.
+- Zepp's terms do not mention this use. A one-time sign-in by the owner of the strap is a grey area, and the risk is to the account, not the strap. If that bothers you, paste the key instead.
+- The sign-in steps follow the protocol documented by [`huami-token`](https://codeberg.org/argrento/huami-token) (MIT, Kirill Snezhko), written again here for Home Assistant.
 
 ---
 
