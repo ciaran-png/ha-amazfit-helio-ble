@@ -27,8 +27,8 @@
         }
       },
       "reauth_confirm": {
-        "title": "Get a new key for {name}",
-        "description": "Your strap stopped accepting its key. This usually means it was paired again in the Zepp app. Get the new key the same way as before.",
+        "title": "New key needed",
+        "description": "{name} stopped accepting its key. This usually means it was paired again in the Zepp app. Get the new key the same way as before.",
         "menu_options": {
           "zepp_sign_in": "Sign in to Zepp once (recommended)",
           "paste_key": "I already have the key",
@@ -41,8 +41,8 @@
         }
       },
       "reconfigure": {
-        "title": "Change how {name} connects",
-        "description": "Get a fresh key, paste one, or use heart rate and battery only. Your entities and history stay as they are.",
+        "title": "Change the strap's key",
+        "description": "Get a fresh key for {name}, paste one, or use heart rate and battery only. Your entities and history stay as they are.",
         "menu_options": {
           "zepp_sign_in": "Sign in to Zepp once (recommended)",
           "paste_key": "I already have the key",
@@ -87,7 +87,7 @@
         }
       },
       "key_rejected": {
-        "title": "The strap did not accept that key",
+        "title": "Key not accepted",
         "description": "This happens when the strap was paired again after the key was made. Open the Zepp app, let the strap sync, then get the key again.",
         "menu_options": {
           "zepp_sign_in": "Sign in to Zepp once (recommended)",
@@ -149,7 +149,7 @@
         }
       },
       "zepp_failed_zepp_changed": {
-        "title": "Zepp sign-in is not working right now",
+        "title": "Zepp sign-in failed",
         "description": "Zepp did not accept the sign-in request. Zepp may have changed how sign-in works. Paste the key if you have it, or try again later.",
         "menu_options": {
           "zepp_sign_in": "Try again",
@@ -167,7 +167,7 @@
         }
       },
       "zepp_failed_no_key_on_account": {
-        "title": "Zepp has no key for this strap yet",
+        "title": "No key on Zepp yet",
         "description": "Zepp has no key for this strap yet. Open the Zepp app, let the strap sync once, then try again.",
         "menu_options": {
           "zepp_sign_in": "Try again",
