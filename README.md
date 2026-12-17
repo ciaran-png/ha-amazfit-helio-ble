@@ -19,9 +19,9 @@
 
 ## Highlights
 
-- **20 local entities (18 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
+- **21 local entities (19 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
 - **Two flexible operating modes:**
-  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 20 entities, sleep/wake events, and silent wrist haptics.
+  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 21 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and choose **Heart rate and battery only** at setup — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
 - **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(note: while continuous streaming is ON, Home Assistant holds the primary `0xFEE0` GATT link, so the Zepp phone app cannot sync until you flip the stream switch OFF)*.
 - **Keeps recording away from home:** The strap writes one record per minute to its own memory with nothing connected. Back in range, with an `auth_key`, its counters catch up and the stored minutes can be read with the `dump_sensor_log` action. See [Away from Home Assistant](#away-from-home-assistant).
@@ -65,7 +65,7 @@ To change the key later, open the integration and choose **Reconfigure**. If the
 
 ---
 
-## Entities (20 Total)
+## Entities (21 Total)
 
 | Entity | Type | Unit / Class | Mode | Description |
 |---|---|---|---|---|
@@ -89,6 +89,7 @@ To change the key later, open the integration and choose **Reconfigure**. If the
 | `Charging` | `binary_sensor` | `battery_charging` | `auth_key` | `on` when seated on the 5 V magnetic charging puck (`0x0029`) |
 | `Last Charge Level` | `sensor` | `%` | `auth_key` | Battery percentage reached on last charge (`0x0029`) |
 | `Vibrate Wrist` | `button` | action | `auth_key` | Fires a 2.5 s silent encrypted haptic buzz (`0x001A`) on your wrist |
+| `Last Sync` | `sensor` | `timestamp` | Both | Time of the last successful read from the strap (diagnostic) |
 
 ---
 
