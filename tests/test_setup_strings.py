@@ -53,6 +53,12 @@ def test_placeholders_are_ones_the_flow_supplies() -> None:
             assert ph in FLOW_PLACEHOLDERS, (ph, text)
 
 
+def test_abort_texts_only_use_placeholders_their_abort_supplies() -> None:
+    for reason, text in STRINGS["config"]["abort"].items():
+        allowed = {"bluetooth_url"} if reason == "no_bluetooth" else set()
+        assert set(re.findall(r"{([a-z_]+)}", text)) <= allowed, (reason, text)
+
+
 def test_copy_rules() -> None:
     for text in _walk({k: STRINGS[k] for k in ("config", "options")}):
         assert "—" not in text and "!" not in text, text
