@@ -6,10 +6,14 @@ from datetime import timedelta
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
-from homeassistant.core import HomeAssistant, ServiceCall, ServiceResponse, SupportsResponse
+from homeassistant.core import (
+    HomeAssistant,
+    ServiceCall,
+    ServiceResponse,
+    SupportsResponse,
+)
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
 from homeassistant.helpers.typing import ConfigType
@@ -17,6 +21,7 @@ from homeassistant.util import dt as dt_util
 
 from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
+from .migration import migrate_key_to_data
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -84,6 +89,19 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _handle_reset_bluetooth_cache,
         schema=vol.Schema({}),
     )
+    return True
+
+
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Minor version 2: the strap key moves from options to data.
+
+    Older versions read options first and fall back to data, so a downgrade still finds the key.
+    """
+    if entry.version > 1:
+        return False
+    if entry.minor_version < 2:
+        data, options = migrate_key_to_data(dict(entry.data), dict(entry.options))
+        hass.config_entries.async_update_entry(entry, data=data, options=options, minor_version=2)
     return True
 
 

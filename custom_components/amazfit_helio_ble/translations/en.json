@@ -1,56 +1,232 @@
 {
   "config": {
+    "flow_title": "{name}",
     "step": {
       "user": {
-        "title": "Amazfit Helio Strap",
-        "description": "Select your Amazfit Helio Strap and optionally provide its 16-byte (32-hex-char) local Bluetooth auth key for full Zepp OS telemetry (steps, distance, calories, stress, daily exertion, worn-on-wrist, sleep-onset events, and silent wrist haptics). Leave Auth Key blank for standard BLE Heart Rate Broadcast & Battery mode.",
+        "title": "Choose your strap",
+        "description": "More than one Helio Strap is nearby. Pick the one you are wearing.",
         "data": {
-          "address": "Bluetooth device",
-          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)",
-          "continuous_hr": "Keep continuous 1 Hz heart-rate stream active"
+          "address": "Strap"
+        },
+        "data_description": {
+          "address": "The last four characters match the label in the Zepp app, under Device, About."
         }
       },
-      "bluetooth_confirm": {
-        "title": "Set up {name}",
-        "description": "Optionally enter the 16-byte (32-hex-char) local Bluetooth auth key for standalone Zepp OS telemetry and wrist haptics, or leave blank for standard BLE Heart Rate Broadcast & Battery mode.",
-        "data": {
-          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)",
-          "continuous_hr": "Keep continuous 1 Hz heart-rate stream active"
+      "choose": {
+        "title": "Set up your Helio Strap",
+        "description": "Home Assistant found {name}. Heart rate and battery work right away. Steps, stress, sleep and the wrist buzz need the strap's key, and Home Assistant can get it for you from your Zepp account.",
+        "menu_options": {
+          "zepp_sign_in": "Sign in to Zepp once (recommended)",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Heart rate and battery only"
+        },
+        "menu_option_descriptions": {
+          "zepp_sign_in": "Takes under a minute. Your password is used once and not saved.",
+          "paste_key": "Paste the 32-character key from Gadgetbridge or huami-token.",
+          "heart_rate_only": "Needs Heart Rate Broadcast on in the Zepp app. You can add the key later."
         }
       },
       "reauth_confirm": {
-        "title": "Reauthenticate {name}",
-        "description": "The strap rejected the stored 16-byte Bluetooth auth key (for example after re-pairing). Enter the updated 32-hex-character key, or leave blank to fall back to unauthenticated BLE Heart Rate Broadcast mode.",
-        "data": {
-          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)"
+        "title": "Get a new key for {name}",
+        "description": "Your strap stopped accepting its key. This usually means it was paired again in the Zepp app. Get the new key the same way as before.",
+        "menu_options": {
+          "zepp_sign_in": "Sign in to Zepp once (recommended)",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Switch to heart rate and battery only"
+        },
+        "menu_option_descriptions": {
+          "zepp_sign_in": "Takes under a minute. Your password is used once and not saved.",
+          "paste_key": "Paste the new 32-character key.",
+          "heart_rate_only": "Steps, stress, sleep and the wrist buzz stop until you add a key."
         }
+      },
+      "reconfigure": {
+        "title": "Change how {name} connects",
+        "description": "Get a fresh key, paste one, or use heart rate and battery only. Your entities and history stay as they are.",
+        "menu_options": {
+          "zepp_sign_in": "Sign in to Zepp once (recommended)",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Use heart rate and battery only"
+        },
+        "menu_option_descriptions": {
+          "zepp_sign_in": "Takes under a minute. Your password is used once and not saved.",
+          "paste_key": "Paste a 32-character key.",
+          "heart_rate_only": "Steps, stress, sleep and the wrist buzz stop until you add a key."
+        }
+      },
+      "zepp_sign_in": {
+        "title": "Sign in to Zepp",
+        "description": "Use the email and password you use in the Zepp app. Home Assistant uses them once to get your strap's key, then signs out. They are not saved. The Zepp app on your phone may ask you to sign in again.",
+        "data": {
+          "username": "Email",
+          "password": "Password"
+        },
+        "data_description": {
+          "username": "The email of the Zepp account your strap is paired with.",
+          "password": "If you sign in to Zepp with Google or Apple, this will not work. Go back and choose I already have the key, or add a password to your account in the Zepp app."
+        }
+      },
+      "pick_zepp_device": {
+        "title": "Which device is this strap?",
+        "description": "Your Zepp account has no device that matches the strap Home Assistant found (ending in {short}). If the strap was reset, its name changed. Pick it from your account below. Home Assistant checks the key with the strap before saving.",
+        "data": {
+          "zepp_device": "Device on your Zepp account"
+        },
+        "data_description": {
+          "zepp_device": "If none of these is your strap, close this window and sign in with the account the strap is paired with."
+        }
+      },
+      "paste_key": {
+        "title": "Enter the strap's key",
+        "description": "Paste the key for {name}. Home Assistant checks it with the strap before saving.",
+        "data": {
+          "auth_key": "Strap key"
+        },
+        "data_description": {
+          "auth_key": "32 characters from 0 to 9 and a to f. A leading 0x is fine. Gadgetbridge and huami-token show this key."
+        }
+      },
+      "key_rejected": {
+        "title": "The strap did not accept that key",
+        "description": "This happens when the strap was paired again after the key was made. Open the Zepp app, let the strap sync, then get the key again.",
+        "menu_options": {
+          "zepp_sign_in": "Sign in to Zepp once (recommended)",
+          "paste_key": "I already have the key",
+          "heart_rate_only": "Use heart rate and battery only for now"
+        }
+      },
+      "check_failed": {
+        "title": "Could not reach the strap",
+        "description": "Home Assistant could not reach {name} to check the key. It may be out of range, asleep on the charger, or busy syncing with the Zepp app. Close the Zepp app, keep the strap near a Bluetooth adapter or proxy, then try again.",
+        "menu_options": {
+          "checking_key": "Try again",
+          "save_unchecked": "Save the key and check it later"
+        }
+      },
+      "searching": {
+        "title": "Looking for your strap"
+      },
+      "fetching_key": {
+        "title": "Getting your key"
+      },
+      "checking_key": {
+        "title": "Checking the key"
       }
     },
+    "progress": {
+      "searching": "Looking for your strap. Make sure it is charged and close to a Bluetooth adapter or proxy. This takes up to 30 seconds.",
+      "fetching_key": "Signing in to Zepp and getting your strap's key.",
+      "checking_key": "Checking the key with your strap. Keep it near a Bluetooth adapter or proxy. This can take up to a minute."
+    },
     "error": {
-      "invalid_address": "Invalid Bluetooth MAC address.",
-      "invalid_auth_key": "Auth key must be 32 hexadecimal characters (with or without 0x prefix)."
+      "invalid_auth": "That email and password did not work. Check them in the Zepp app, then try again.",
+      "invalid_auth_tries": "That email and password did not work. You have {tries_left} tries left before Zepp may pause sign-in for a while. Check them in the Zepp app, then try again.",
+      "cannot_reach_zepp": "Could not reach Zepp. Check the internet connection and try again, or go back and choose I already have the key.",
+      "rate_limited": "Zepp is limiting sign-ins right now. Wait a few minutes and try again.",
+      "zepp_changed": "Zepp did not accept the sign-in request. Zepp may have changed how sign-in works. Go back and choose I already have the key, or try again later.",
+      "no_devices": "This Zepp account has no paired devices. Pair the strap in the Zepp app with this account, let it sync, then try again.",
+      "no_key_on_account": "Zepp has no key for this strap yet. Open the Zepp app, let the strap sync once, then try again.",
+      "invalid_auth_key": "The key should be 32 characters from 0 to 9 and a to f. Check for a missing or extra character."
     },
     "abort": {
-      "already_configured": "This Amazfit Helio Strap is already configured.",
-      "already_in_progress": "Configuration for this device is already in progress.",
-      "no_devices_found": "No Amazfit Helio Strap found in Bluetooth range.",
-      "not_supported": "Discovered device is not an Amazfit Helio Strap.",
-      "reauth_successful": "Authentication key updated."
+      "already_configured": "{name} is already set up. Find it under Settings, Devices and services.",
+      "already_in_progress": "{name} is already being set up in another window.",
+      "no_devices_found": "No Helio Strap found nearby. Charge it, bring it close to a Bluetooth adapter or proxy, then try again.",
+      "no_bluetooth": "Home Assistant has no Bluetooth adapter or proxy yet. Add one, then try again. [Set up Bluetooth]({bluetooth_url})",
+      "no_connectable_bluetooth": "Your Bluetooth proxies can listen but cannot connect, and the strap needs a connection. Turn on active connections on a proxy, or add a USB Bluetooth adapter, then try again.",
+      "not_supported": "This device is not a Helio Strap.",
+      "reauth_successful": "Done. {name} has its new key and is reconnecting.",
+      "reconfigure_successful": "Done. {name} is reconnecting with the new setting."
+    },
+    "create_entry": {
+      "ready": "{name} is ready. Steps, stress, sleep and the wrist buzz are on. To add its card, open a dashboard, choose Edit, then Add card, and pick Helio Strap. The card is also suggested when you pick any of the strap's sensors.",
+      "ready_hr_only": "{name} is ready with heart rate and battery. Heart rate needs Heart Rate Broadcast turned on for the strap in the Zepp app. To add its card, open a dashboard, choose Edit, then Add card, and pick Helio Strap. Add the key any time from the device page with Reconfigure."
     }
   },
   "options": {
     "step": {
       "init": {
-        "title": "Amazfit Helio Strap Options",
+        "title": "Strap settings",
+        "description": "To change the key, use Reconfigure on the integration page.",
         "data": {
-          "auth_key": "Local Bluetooth auth key (optional, 32 hex chars)",
-          "continuous_hr": "Keep continuous 1 Hz heart-rate stream active",
-          "poll_interval": "Poll interval in seconds (30-3600)"
+          "continuous_hr": "Live heart rate every second",
+          "poll_interval": "Check in every"
+        },
+        "data_description": {
+          "continuous_hr": "Uses more strap battery. While on, the Zepp app cannot sync.",
+          "poll_interval": "How often Home Assistant reads steps, stress and battery. 30 to 3600 seconds."
         }
       }
+    }
+  },
+  "entity": {
+    "sensor": {
+      "heart_rate": {
+        "name": "Heart Rate"
+      },
+      "hrv_rmssd": {
+        "name": "HRV (RMSSD)"
+      },
+      "resting_heart_rate": {
+        "name": "Resting Heart Rate Baseline"
+      },
+      "stress_score": {
+        "name": "Stress Score"
+      },
+      "exertion_score": {
+        "name": "Daily Exertion"
+      },
+      "steps": {
+        "name": "Steps"
+      },
+      "distance": {
+        "name": "Distance"
+      },
+      "active_calories": {
+        "name": "Active Calories"
+      },
+      "movement_intensity": {
+        "name": "Movement Intensity"
+      },
+      "activity_state": {
+        "name": "Activity State"
+      },
+      "battery": {
+        "name": "Battery"
+      },
+      "last_charge_level": {
+        "name": "Last Charge Level"
+      },
+      "rssi": {
+        "name": "Signal Strength"
+      }
     },
-    "error": {
-      "invalid_auth_key": "Auth key must be 32 hexadecimal characters (with or without 0x prefix)."
+    "binary_sensor": {
+      "worn_on_wrist": {
+        "name": "Worn on Wrist"
+      },
+      "asleep": {
+        "name": "Asleep"
+      },
+      "charging": {
+        "name": "Charging"
+      },
+      "in_range": {
+        "name": "In Bluetooth Range"
+      }
+    },
+    "button": {
+      "vibrate_wrist": {
+        "name": "Vibrate Wrist"
+      },
+      "sync_now": {
+        "name": "Sync Now"
+      }
+    },
+    "switch": {
+      "continuous_hr": {
+        "name": "Continuous 1 Hz Stream"
+      }
     }
   },
   "services": {

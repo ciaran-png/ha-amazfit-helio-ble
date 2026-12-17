@@ -111,7 +111,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
         self.address: str = entry.data["address"].upper()
-        raw_key = str(entry.options.get(CONF_AUTH_KEY, entry.data.get(CONF_AUTH_KEY, ""))).strip()
+        # Since minor version 2 the key lives in data; options is only read for entries not yet migrated.
+        raw_key = str(entry.data.get(CONF_AUTH_KEY) or entry.options.get(CONF_AUTH_KEY) or "").strip()
         self._auth_key: bytes | None = parse_auth_key_hex(raw_key) if raw_key else None
         continuous = bool(
             entry.options.get(CONF_CONTINUOUS_HR, entry.data.get(CONF_CONTINUOUS_HR, False))

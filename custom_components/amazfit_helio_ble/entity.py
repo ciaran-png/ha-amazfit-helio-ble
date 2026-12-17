@@ -17,6 +17,8 @@ class HelioBleEntity(CoordinatorEntity[HelioBleCoordinator]):
     def __init__(self, coordinator: HelioBleCoordinator, key: str) -> None:
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.address}_{key}"
+        # Lets cards find entities by role. Names stay explicit, so nothing is renamed.
+        self._attr_translation_key = key
 
     @property
     def device_info(self) -> DeviceInfo:
