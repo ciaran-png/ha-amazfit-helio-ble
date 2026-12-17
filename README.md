@@ -54,7 +54,7 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
    - **Heart rate and battery only.** No key. Turn on **Heart Rate Broadcast** for the strap in the Zepp app.
 4. Done. To add the card, edit a dashboard, choose **Add card**, then **Helio Strap**.
 
-To change the key later, open the integration and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
+To add or change the key later, open the integration, then the three-dot menu on the row with the gear, and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
 
 **About the Zepp sign-in.** This is the only time the integration talks to the internet, and only if you pick it.
 - Only the strap key is kept. The email, password and account tokens are used once, sent only to Zepp's own servers, and never saved, logged or shown in diagnostics.

@@ -158,8 +158,9 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
         """A loaded entry holds the strap's only connection slot, so free it during the check."""
         entry = self._existing_entry()
         if entry is not None and entry.state is ConfigEntryState.LOADED:
-            await self.hass.config_entries.async_unload(entry.entry_id)
+            # Marked first and shielded, so closing the dialog mid-unload still puts the entry back.
             self._entry_paused = True
+            await asyncio.shield(self.hass.config_entries.async_unload(entry.entry_id))
 
     async def _resume_entry(self) -> None:
         entry = self._existing_entry()
@@ -176,7 +177,8 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             entry = self._existing_entry()
             self._entry_paused = False
             if entry is not None:
-                self.hass.async_create_task(self.hass.config_entries.async_setup(entry.entry_id))
+                # Reload waits for an unload still running, then sets the entry up with its saved key.
+                self.hass.async_create_task(self.hass.config_entries.async_reload(entry.entry_id))
 
     # ---------------------------------------------------------------- discovery
     async def async_step_bluetooth(self, discovery_info: BluetoothServiceInfoBleak) -> ConfigFlowResult:
@@ -208,8 +210,8 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             return await self._select_address(next(iter(self._discovered)))
         if not self._discovered:
             if nearby:
-                # The only strap in view is set up already: say so now instead of searching for 30 seconds.
-                return self.async_abort(reason="already_configured")
+                # Every strap in view is set up already: say so now instead of searching for 30 seconds.
+                return self.async_abort(reason="all_nearby_configured")
             return await self.async_step_searching()
 
         options = [

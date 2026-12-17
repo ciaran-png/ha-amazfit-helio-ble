@@ -680,7 +680,7 @@
       if (unfinished && !this._els.setup.innerHTML) {
         this._els.setup.innerHTML = `<a href="/config/integrations/integration/${DOMAIN}" class="setup-link">
           ${ICON_KEY}<span><b>Add the key to see steps, stress and sleep.</b>
-          <span class="sub">Open the integration and choose Reconfigure.</span></span>${ICON_CHEVRON}</a>`;
+          <span class="sub">Tap here. On the row with the gear, open the three-dot menu and choose Reconfigure.</span></span>${ICON_CHEVRON}</a>`;
         this._els.setup.querySelector("a").addEventListener("click", (ev) => {
           ev.preventDefault();
           history.pushState(null, "", ev.currentTarget.getAttribute("href"));

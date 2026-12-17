@@ -186,6 +186,7 @@
     },
     "abort": {
       "already_configured": "This strap is already set up. Find it under Settings, Devices and services.",
+      "all_nearby_configured": "The Helio Strap nearby is already set up. To add another one, charge it, wake it near a Bluetooth adapter or proxy, then try again.",
       "already_in_progress": "This strap is already being set up in another window.",
       "no_devices_found": "No Helio Strap found nearby. Charge it, bring it close to a Bluetooth adapter or proxy, then try again.",
       "no_bluetooth": "Home Assistant has no Bluetooth adapter or proxy yet. Add one, then try again. [Set up Bluetooth]({bluetooth_url})",
