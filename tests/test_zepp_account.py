@@ -201,3 +201,29 @@ def test_active_entry_preferred_on_duplicates() -> None:
 def test_session_repr_hides_secrets() -> None:
     session = za.ZeppSession("1000000001", "FAKE-APP-TOKEN", "FAKE-LOGIN-TOKEN", (za.DEFAULT_API_HOST,))
     assert "FAKE" not in repr(session) and "1000000001" not in repr(session)
+
+
+def test_every_request_is_https_to_zepp_without_redirects_or_tls_opt_out() -> None:
+    """A redirect would carry the app token header or the login code to whatever host it names."""
+    http = FakeHttp(_routes())
+    run(za.async_fetch_devices(http, FAKE_EMAIL, FAKE_PASSWORD))
+    assert len(http.calls) == 4
+    for _method, url, kwargs in http.calls:
+        assert za.host_allowed(url), url
+        assert kwargs.get("allow_redirects") is False, url
+        assert "ssl" not in kwargs and "verify_ssl" not in kwargs, url
+
+
+def test_host_allowed_rejects_lookalikes() -> None:
+    assert za.host_allowed("https://api-mifit.zepp.com/x")
+    assert not za.host_allowed("http://api-mifit.zepp.com/x")
+    assert not za.host_allowed("https://zepp.com.attacker.example/x")
+    assert not za.host_allowed("https://evilzepp.com/x")
+    assert not za.host_allowed("https://api-mifit.zepp.com@attacker.example/x")
+
+
+def test_source_never_turns_off_certificate_checks() -> None:
+    pkg = ROOT / "custom_components" / "amazfit_helio_ble"
+    for name in ("zepp_account.py", "config_flow.py"):
+        text = (pkg / name).read_text()
+        assert "verify_ssl" not in text and "ssl=False" not in text, name

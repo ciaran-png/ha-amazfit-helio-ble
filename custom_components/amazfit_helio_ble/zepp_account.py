@@ -7,7 +7,8 @@ Rules this module keeps:
 - Only the returned 16-byte key is meant to be kept by the caller.
 - Email, password, tokens and the user id are never logged, never stored, and never
   put into an exception message. Exceptions carry a short error code only.
-- Requests go only to hosts ending in .zepp.com or .huami.com.
+- Requests go only to hosts ending in .zepp.com or .huami.com, over HTTPS, and never follow a
+  redirect, so a token can not be carried to another host.
 
 This module imports nothing from Home Assistant so it can be tested on its own.
 All Zepp app identity strings live in one block below, so a Zepp change is a one-file fix.
@@ -328,7 +329,9 @@ async def async_sign_in(http: aiohttp.ClientSession, email: str, password: str) 
         "countryState": "US-NY",
     }
     try:
-        async with http.post(LOGIN_URL, data=login_form, headers=_WEB_HEADERS, timeout=_timeout()) as resp:
+        async with http.post(
+            LOGIN_URL, data=login_form, headers=_WEB_HEADERS, allow_redirects=False, timeout=_timeout()
+        ) as resp:
             if resp.status == 429:
                 raise ZeppRateLimited()
             if resp.status != 200:
@@ -400,7 +403,9 @@ async def async_list_devices(http: aiohttp.ClientSession, session: ZeppSession) 
         ]
         url = f"{base}/users/{session.user_id}/devices"
         try:
-            async with http.get(url, headers=headers, params=params, timeout=_timeout()) as resp:
+            async with http.get(
+                url, headers=headers, params=params, allow_redirects=False, timeout=_timeout()
+            ) as resp:
                 if resp.status in (401, 403, 404):
                     last_error = ZeppProtocolChanged()
                     continue
@@ -434,6 +439,7 @@ async def async_sign_out(http: aiohttp.ClientSession, session: ZeppSession) -> N
             LOGOUT_URL,
             data={"login_token": session.login_token, "os_verison": "vnull"},
             headers=_APP_HEADERS,
+            allow_redirects=False,
             timeout=_timeout(),
         ):
             pass
