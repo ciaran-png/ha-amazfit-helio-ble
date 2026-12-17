@@ -1,0 +1,18 @@
+# Changelog
+
+## 0.2.0, 2026-12-17
+
+- **Sign in to Zepp once and you are done.** Setup can get your strap's key from your Zepp account, so you no longer need a command-line tool. Your email and password are used once, sent only to Zepp's own servers over HTTPS, and not saved. Only the strap's key is kept. You can still paste a key, or use heart rate and battery only.
+- **The key is checked on the strap before setup finishes,** and a wrong one gives you a clear way forward.
+- **A dashboard card comes with the integration:** live heart rate, a 30 minute line with your resting rate, steps, stress, calories, awake or asleep, on wrist, and buttons to buzz and sync. Setup can put it on a dashboard for you.
+- **Last Sync** is a new sensor.
+- Existing straps keep working with the same entity ids. A key saved in the options moves to the main settings by itself.
+
+Good to know:
+- The Zepp sign-in was checked on one real US account with an email and password. Accounts that sign in with Google, Apple or Xiaomi need to paste the key. Other regions are untested.
+- Zepp does not publish this sign-in, so it can stop working if they change it.
+- Once, in testing, a wrong key did not bring up the sign-in prompt. It could not be repeated. If your strap stops updating and nothing asks for the key, use Reconfigure.
+
+## 0.1.3 and earlier
+
+See the [releases page](https://github.com/ciaran-png/ha-amazfit-helio-ble/releases).

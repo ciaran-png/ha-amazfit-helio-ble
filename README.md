@@ -12,6 +12,12 @@
 </p>
 
 <p align="center">
+  <img src="docs/images/card-demo.png" width="420" alt="The Helio Strap card with invented data: heart rate 74, a 30 minute heart rate line, steps, stress and calories">
+  <br>
+  <sub>The card that comes with the integration, shown with invented data.</sub>
+</p>
+
+<p align="center">
   <img src="docs/images/ha-device-page.png" width="380" alt="The Amazfit Helio Strap device page in Home Assistant: Worn on Wrist, Asleep, Charging, Vibrate Wrist, Heart Rate, Resting Heart Rate Baseline, Stress Score, Daily Exertion, Steps, Distance, Active Calories, Movement Intensity, Activity State and Battery">
   <br>
   <sub>The strap's device page in Home Assistant, read straight off the strap over local Bluetooth.</sub>
@@ -19,7 +25,7 @@
 
 ## Highlights
 
-- **21 local entities (19 enabled by default) with zero cloud & zero subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
+- **21 local entities (19 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
 - **Two flexible operating modes:**
   1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 21 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and choose **Heart rate and battery only** at setup — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
@@ -52,7 +58,7 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
    - **Sign in to Zepp once (recommended).** Enter the email and password you use in the Zepp app. Home Assistant signs in, reads your strap's key, signs out, and forgets the password. It then checks the key with the strap before saving anything. This turns on every sensor.
    - **I already have the key.** Paste the 32-character key from Gadgetbridge or [`huami-token`](https://codeberg.org/argrento/huami-token). It is checked with the strap the same way.
    - **Heart rate and battery only.** No key. Turn on **Heart Rate Broadcast** for the strap in the Zepp app.
-4. Last, Home Assistant offers to put the strap's card on a dashboard. Pick one, or **Not now**. The card goes at the end of that dashboard, and the done screen says where. Only dashboards you have edited yourself are offered, so a dashboard Home Assistant builds for you is never replaced.
+4. Last, Home Assistant offers to put the strap's card on a dashboard. Pick one, or **Not now**. The done screen says where the card went. Only dashboards you have edited yourself are offered, so a dashboard Home Assistant builds for you is never replaced.
 
 To add or change the key later, open the integration, then the three-dot menu on the row with the gear, and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
 
@@ -75,7 +81,7 @@ To add or change the key later, open the integration, then the three-dot menu on
 
 The integration brings its own card. There is nothing to download. When the strap is set up, it adds the card to **Settings > Dashboards > Resources** by itself (one entry, updated on each version, removed with the last strap and added again as soon as Home Assistant finds a strap). If your resources are set in YAML, it loads the card another way instead.
 
-If you chose a dashboard during setup, the card is already at the end of it. To add it yourself:
+If you chose a dashboard during setup, the card is already on it. To add it yourself:
 
 1. Open a dashboard, choose **Edit**, then **Add card**. It opens on **By entity**.
 2. Pick any of the strap's sensors. The cards for it appear on the right: scroll down past **Suggestions** to **Helio Strap** under **Community**, and choose it. Or choose **By card** and search for **Helio Strap**.
