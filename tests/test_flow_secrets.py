@@ -14,8 +14,8 @@ sys.path.insert(0, str(ROOT))
 
 pytest.importorskip("homeassistant")
 
-from custom_components.amazfit_helio_ble import config_flow as cf  # noqa: E402
-from custom_components.amazfit_helio_ble import zepp_account as za  # noqa: E402
+from custom_components.amazfit_helio_ble import config_flow as cf
+from custom_components.amazfit_helio_ble import zepp_account as za
 
 FAKE_EMAIL = "strap.owner@example.invalid"
 FAKE_PASSWORD = "not-a-real-password"
