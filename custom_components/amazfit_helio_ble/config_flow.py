@@ -458,7 +458,10 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
             await self._pause_entry()
             self._check_result = await async_check_auth_key(self.hass, address, bytes.fromhex(key_hex))
         finally:
-            await self._resume_entry()
+            # On success the entry stays paused: finishing reloads it with the new key. Resuming it
+            # here would start it with the old key, which fails and opens a second reauth.
+            if self._check_result != "ok":
+                await self._resume_entry()
 
     async def async_step_key_rejected(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         return self.async_show_menu(
@@ -485,6 +488,7 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
         key = self._key or ""
         entry = self._existing_entry()
         if entry is not None:
+            self._entry_paused = False
             options = {k: v for k, v in entry.options.items() if k != CONF_AUTH_KEY}
             return self.async_update_reload_and_abort(
                 entry,
