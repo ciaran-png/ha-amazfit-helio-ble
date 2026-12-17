@@ -73,7 +73,7 @@ To add or change the key later, open the integration, then the three-dot menu on
   <sub>Demo with invented data, from a test Home Assistant. Not a real strap or a real person.</sub>
 </p>
 
-The integration brings its own card. There is nothing to download. When the strap is set up, it adds the card to **Settings > Dashboards > Resources** by itself (one entry, updated on each version, removed with the last strap). If your resources are set in YAML, it loads the card another way instead.
+The integration brings its own card. There is nothing to download. When the strap is set up, it adds the card to **Settings > Dashboards > Resources** by itself (one entry, updated on each version, removed with the last strap and added again as soon as Home Assistant finds a strap). If your resources are set in YAML, it loads the card another way instead.
 
 If you chose a dashboard during setup, the card is already at the end of it. To add it yourself:
 

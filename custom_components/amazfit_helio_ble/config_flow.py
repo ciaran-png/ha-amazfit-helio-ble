@@ -111,6 +111,14 @@ def _short(address: str) -> str:
     return address.replace(":", "")[-4:].upper()
 
 
+async def _async_load_card(hass: Any) -> None:
+    """Make sure dashboards load the card. Never stops the setup dialog."""
+    try:
+        await async_register_card(hass)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Could not load the card", exc_info=True)
+
+
 class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
     """Bluetooth discovery, manual add, reauth and reconfigure for the Helio Strap."""
 
@@ -189,7 +197,7 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
     # ---------------------------------------------------------------- discovery
     async def async_step_bluetooth(self, discovery_info: BluetoothServiceInfoBleak) -> ConfigFlowResult:
         # A strap found at boot starts here before any entry exists, so load the card now.
-        await async_register_card(self.hass)
+        await _async_load_card(self.hass)
         if not _is_helio_discovery(discovery_info):
             return self.async_abort(reason="not_supported")
         await self.async_set_unique_id(discovery_info.address.upper())
@@ -203,7 +211,7 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         if user_input is None:
-            await async_register_card(self.hass)
+            await _async_load_card(self.hass)
         if (abort := self._bluetooth_abort()) is not None:
             return abort
         if user_input is not None:
@@ -513,7 +521,11 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
                 reason="reauth_successful" if self.source == SOURCE_REAUTH else "reconfigure_successful",
             )
         if self._card_choices is None:
-            self._card_choices = await async_dashboard_choices(self.hass)
+            try:
+                self._card_choices = await async_dashboard_choices(self.hass)
+            except Exception:  # noqa: BLE001
+                _LOGGER.debug("Could not list dashboards for the card", exc_info=True)
+                self._card_choices = []
             if self._card_choices:
                 return await self.async_step_add_card()
         return self._create_entry()

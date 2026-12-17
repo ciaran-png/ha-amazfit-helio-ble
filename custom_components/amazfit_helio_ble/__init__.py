@@ -1,6 +1,7 @@
 """The Amazfit Helio Strap BLE integration."""
 from __future__ import annotations
 
+import logging
 from collections import Counter
 from datetime import timedelta
 from typing import Any
@@ -23,6 +24,8 @@ from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
 from .frontend import async_register_card, async_unregister_card
 from .migration import migrate_key_to_data
+
+_LOGGER = logging.getLogger(__name__)
 
 PLATFORMS: list[Platform] = [
     Platform.BINARY_SENSOR,
@@ -109,8 +112,11 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Amazfit Helio Strap from a config entry."""
-    # Puts the card resource back if the last strap was removed and a new one added in this run.
-    await async_register_card(hass)
+    try:
+        # Puts the card resource back if the last strap was removed and a new one added in this run.
+        await async_register_card(hass)
+    except Exception:  # noqa: BLE001
+        _LOGGER.debug("Could not load the card", exc_info=True)
     coordinator = HelioBleCoordinator(hass, entry)
     hass.data.setdefault(DOMAIN, {})[entry.entry_id] = coordinator
     await coordinator.async_start()
