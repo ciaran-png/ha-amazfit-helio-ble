@@ -18,8 +18,8 @@ from homeassistant.config_entries import SOURCE_BLUETOOTH, SOURCE_REAUTH, SOURCE
 
 from custom_components.amazfit_helio_ble import config_flow as cf  # noqa: E402
 
-FAKE_ADDRESS = "AA:BB:CC:00:11:22"
-FAKE_KEY = "00112233445566778899aabbccddeeff"
+FAKE_ADDRESS = "test-strap-address"
+FAKE_KEY = "k" * 32
 
 
 def _flow(source: str = SOURCE_BLUETOOTH) -> cf.AmazfitHelioBleConfigFlow:

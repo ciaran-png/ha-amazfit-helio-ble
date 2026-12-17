@@ -81,7 +81,7 @@ If you chose a dashboard during setup, the card is already at the end of it. To 
 2. Pick any of the strap's sensors. The cards for it appear on the right: scroll down past **Suggestions** to **Helio Strap** under **Community**, and choose it. Or choose **By card** and search for **Helio Strap**.
 3. The card finds the strap by itself. If you have more than one, pick it under **Strap**.
 
-**When to refresh.** A browser tab reads the card list once, the first time it shows a dashboard. If the tab showed a dashboard (or was opened at the main address, which starts on one) before the strap was set up, refresh it once. A tab that stayed in Settings until setup finished needs no refresh. With resources set in YAML, every tab that was open during setup needs one refresh.
+**When to refresh.** A browser tab reads the card list once, the first time it shows a dashboard. If the tab showed a dashboard (or was opened at the main address, which starts on one) before the strap was set up, refresh it once. A tab that stayed in Settings until setup finished needs no refresh. With resources set in YAML, a tab opened before Home Assistant first found the strap needs one refresh.
 
 What it shows:
 - Heart rate, large, with a heart that beats along while the reading is fresh.
