@@ -80,7 +80,7 @@ To add or change the key later, open the integration, then the three-dot menu on
   <sub>Demo with invented data, from a test Home Assistant. Not a real strap or a real person.</sub>
 </p>
 
-The integration brings its own card. There is nothing to download. When the strap is set up, it adds the card to **Settings > Dashboards > Resources** by itself (one entry, updated on each version, removed with the last strap and added again as soon as Home Assistant finds a strap). If your resources are set in YAML, it loads the card another way instead.
+The integration brings its own card. There is nothing to download. When you add a strap, it adds the card to **Settings > Dashboards > Resources** by itself (one entry, updated on each version, removed with the last strap). A strap that is only shown in Discovered, ignored, or not finished in the setup dialog changes nothing there. If your resources are set in YAML, it loads the card another way instead.
 
 If you chose a dashboard during setup, the card is already on it. To add it yourself:
 
@@ -88,7 +88,7 @@ If you chose a dashboard during setup, the card is already on it. To add it your
 2. Pick any of the strap's sensors. The cards for it appear on the right: scroll down past **Suggestions** to **Helio Strap** under **Community**, and choose it. Or choose **By card** and search for **Helio Strap**.
 3. The card finds the strap by itself. If you have more than one, pick it under **Strap**.
 
-**When to refresh.** A browser tab reads the card list once, the first time it shows a dashboard. If the tab showed a dashboard (or was opened at the main address, which starts on one) before the strap was set up, refresh it once. A tab that stayed in Settings until setup finished needs no refresh. With resources set in YAML, a tab opened before Home Assistant first found the strap needs one refresh.
+**When to refresh.** A browser tab reads the card list once, the first time it shows a dashboard. If the tab showed a dashboard (or was opened at the main address, which starts on one) before the strap was set up, refresh it once. A tab that stayed in Settings until setup finished needs no refresh. With resources set in YAML, a tab opened before the first strap was added needs one refresh.
 
 What it shows:
 - Heart rate, large, with a heart that beats along while the reading is fresh.

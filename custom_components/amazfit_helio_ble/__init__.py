@@ -51,7 +51,12 @@ DUMP_SENSOR_LOG_SCHEMA = vol.Schema(
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Register the integration's actions once for the whole integration."""
+    """Register the integration's actions once for the whole integration.
+
+    The card is registered from async_setup_entry, not here: Home Assistant
+    also runs async_setup for a strap the user ignored, and that must not
+    touch the dashboard resources.
+    """
 
     async def _handle_dump_sensor_log(call: ServiceCall) -> ServiceResponse:
         coordinators: list[HelioBleCoordinator] = list(hass.data.get(DOMAIN, {}).values())
@@ -93,7 +98,6 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         _handle_reset_bluetooth_cache,
         schema=vol.Schema({}),
     )
-    await async_register_card(hass)
     return True
 
 
@@ -113,7 +117,9 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up Amazfit Helio Strap from a config entry."""
     try:
-        # Puts the card resource back if the last strap was removed and a new one added in this run.
+        # Serves the card and adds its one resource once a strap exists. Safe to repeat
+        # per strap; also puts the resource back if the last strap was removed and a new
+        # one added in this run.
         await async_register_card(hass)
     except Exception:  # noqa: BLE001
         _LOGGER.debug("Could not load the card", exc_info=True)

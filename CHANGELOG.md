@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.3, 2026-12-17
+
+Changed after review in the HACS store submission.
+
+- The card is added to the dashboard resources only when you add a strap. Before, a strap shown in Discovered, the Add integration dialog opening, or pressing Ignore on a discovered strap already added it, so an ignored, cancelled or unfinished setup left a resource behind that nothing removed. Removing the last strap still removes it.
+- Removing the last strap now removes the resource even if another strap was ignored in Discovered. Before, the ignored one counted as a strap and kept the resource.
+- If an earlier version showed a strap in Discovered and you never added it, **Settings > Dashboards > Resources** may hold an entry for `/amazfit_helio_ble/frontend/amazfit-helio-card.js` with no strap set up. It is safe to delete by hand: open it and choose **Delete**. With no strap set up there is nothing the integration can run to clean it up.
+
 ## 0.2.2, 2026-12-17
 
 Changed after review in the HACS store submission.

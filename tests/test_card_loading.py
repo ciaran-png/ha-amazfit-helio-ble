@@ -26,7 +26,7 @@ def _hass(entries: list[str] | None = None) -> SimpleNamespace:
         http=SimpleNamespace(async_register_static_paths=AsyncMock()),
         async_add_executor_job=executor,
         config_entries=SimpleNamespace(
-            async_entries=lambda domain: [SimpleNamespace(entry_id=e) for e in (entries or [])]
+            async_entries=lambda domain, **kwargs: [SimpleNamespace(entry_id=e) for e in (entries or [])]
         ),
     )
 

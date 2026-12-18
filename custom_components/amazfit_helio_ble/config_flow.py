@@ -55,7 +55,7 @@ from .const import (
     MAX_POLL_INTERVAL,
     MIN_POLL_INTERVAL,
 )
-from .frontend import CARD_TYPE, async_register_card
+from .frontend import CARD_TYPE
 from .key_check import async_check_auth_key
 from .protocol import (
     HELIO_DEFAULT_NAME,
@@ -109,14 +109,6 @@ def _validate_auth_key(raw: str) -> str:
 
 def _short(address: str) -> str:
     return address.replace(":", "")[-4:].upper()
-
-
-async def _async_load_card(hass: Any) -> None:
-    """Make sure dashboards load the card. Never stops the setup dialog."""
-    try:
-        await async_register_card(hass)
-    except Exception:  # noqa: BLE001
-        _LOGGER.debug("Could not load the card", exc_info=True)
 
 
 class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
@@ -196,8 +188,6 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
 
     # ---------------------------------------------------------------- discovery
     async def async_step_bluetooth(self, discovery_info: BluetoothServiceInfoBleak) -> ConfigFlowResult:
-        # A strap found at boot starts here before any entry exists, so load the card now.
-        await _async_load_card(self.hass)
         if not _is_helio_discovery(discovery_info):
             return self.async_abort(reason="not_supported")
         await self.async_set_unique_id(discovery_info.address.upper())
@@ -210,8 +200,6 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
         return await self.async_step_choose()
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is None:
-            await _async_load_card(self.hass)
         if (abort := self._bluetooth_abort()) is not None:
             return abort
         if user_input is not None:

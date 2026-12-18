@@ -6,6 +6,10 @@ reads when a page first opens a dashboard, so a page that was open during
 setup still gets it. In YAML resource mode it falls back to the extra module
 hook (see card_setup.py). The URL carries the version and a short file hash,
 so browsers drop an old copy after an update and a restart.
+
+The resource is added when a strap is set up, and removed with the last
+strap. A strap that is only shown in Discovered, ignored, or left unfinished
+in the setup dialog adds nothing.
 """
 from __future__ import annotations
 
@@ -46,9 +50,11 @@ def card_url(version: str | None, file_hash: str) -> str:
 async def async_register_card(hass: HomeAssistant) -> None:
     """Serve the card and make sure dashboards load it.
 
-    Safe to call often: from async_setup, from the first step of every setup
-    dialog and from each entry. Storage resource mode gets one resource entry;
-    YAML resource mode, or any failure, falls back to the extra module hook.
+    Called only from each entry's setup, so nothing is written to the
+    dashboard resources until a strap has been added: discovery, the setup
+    dialog and Ignore never call it. Safe to repeat. Storage resource mode
+    gets one resource entry; YAML resource mode, or any failure, falls back
+    to the extra module hook.
     """
     lock: asyncio.Lock = hass.data.setdefault(DATA_CARD_LOCK, asyncio.Lock())
     async with lock:
@@ -88,7 +94,14 @@ async def async_register_card(hass: HomeAssistant) -> None:
 
 
 async def async_unregister_card(hass: HomeAssistant, removed_entry_id: str) -> None:
-    """Remove the card resource when the last strap is removed."""
-    others = [e for e in hass.config_entries.async_entries(DOMAIN) if e.entry_id != removed_entry_id]
+    """Remove the card resource when the last strap is removed.
+
+    Ignored discoveries are not straps, so they do not keep the resource.
+    """
+    others = [
+        e
+        for e in hass.config_entries.async_entries(DOMAIN, include_ignore=False)
+        if e.entry_id != removed_entry_id
+    ]
     if not others and hass.data.get(DATA_CARD_REGISTERED) != "extra":
         await async_remove_resource(hass, CARD_URL)
