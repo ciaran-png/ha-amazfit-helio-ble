@@ -449,7 +449,11 @@ class AmazfitHelioBleConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(
             step_id="paste_key",
             data_schema=vol.Schema(
-                {vol.Required(CONF_AUTH_KEY): TextSelector(TextSelectorConfig(autocomplete="off"))}
+                {
+                    vol.Required(CONF_AUTH_KEY): TextSelector(
+                        TextSelectorConfig(type=TextSelectorType.PASSWORD, autocomplete="off")
+                    )
+                }
             ),
             errors=errors,
             description_placeholders=self._placeholders(),

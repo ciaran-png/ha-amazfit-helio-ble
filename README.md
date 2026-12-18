@@ -40,9 +40,10 @@
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ciaran-png&repository=ha-amazfit-helio-ble&category=integration)
 
-1. Open **HACS → Integrations → ⋮ (top right) → Custom repositories**.
-2. Paste `https://github.com/ciaran-png/ha-amazfit-helio-ble` with category **Integration**, click **Add**, then **Download**.
-3. Restart Home Assistant. Your Helio Strap will appear automatically under **Settings → Devices & services → Discovered** (or click **Add Integration → Amazfit Helio Strap**).
+1. Open **HACS** and search for **Amazfit Helio Strap**, or click the button above. Open it, then click **Download**.
+2. Restart Home Assistant. Your Helio Strap will appear automatically under **Settings → Devices & services → Discovered** (or click **Add Integration → Amazfit Helio Strap**).
+
+Once the integration is in the HACS default list, the search finds it. Until then, add it as a custom repository first: open **HACS → ⋮ (top right) → Custom repositories**, paste `https://github.com/ciaran-png/ha-amazfit-helio-ble` with type **Integration**, click **Add**, then search for it as in step 1.
 
 ### Option 2: Manual Copy
 

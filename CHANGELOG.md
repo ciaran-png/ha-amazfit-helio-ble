@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.2.2, 2026-12-17
+
+Changed after review in the HACS store submission.
+
+- The strap key field is now a password field in setup, Reconfigure and the new key prompt, so a pasted key shows as dots instead of in clear on screen. It works the same way as the Zepp password field.
+- The HACS steps in the README now start with searching for the integration in HACS. Adding it as a custom repository is kept for before it is in the HACS default list.
+
 ## 0.2.1, 2026-12-17
 
 Changed after review in the HACS store submission.
