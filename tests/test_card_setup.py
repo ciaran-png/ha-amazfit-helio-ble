@@ -6,6 +6,7 @@ Home Assistant) is not imported. Every id and name here is invented.
 from __future__ import annotations
 
 import asyncio
+import copy
 import importlib.util
 from pathlib import Path
 from types import SimpleNamespace
@@ -271,94 +272,82 @@ def test_resource_failure_raises_for_the_caller_to_fall_back() -> None:
         run(cs.async_use_resource(hass_with(resources=Broken()), f"{URL_BASE}?v=1"))
 
 
-# ------------------------------------------------------------ dead cards
-DEAD = "device0dead"
-LIVE_OTHER = "device0002"
+# ------------------------------------------------------------ append only
+OTHER = "device0dead"
 
 
 def _with_cards(*cards: dict) -> dict:
     return {"views": [{"type": "sections", "sections": [{"type": "grid", "cards": list(cards)}]}]}
 
 
-def _live(*ids: str):
-    return lambda device_id: device_id in ids
+def test_a_card_for_this_device_already_there_means_no_save() -> None:
+    config = _with_cards({"type": "markdown", "content": "hi"}, {"type": CARD_TYPE, "device": DEVICE, "name": "Drill"})
+    before = copy.deepcopy(config)
+    dash = FakeDashboard(config)
+    assert run(cs.async_add_card(hass_with({"lovelace": dash}), "lovelace", {"type": CARD_TYPE, "device": DEVICE})) == cs.ALREADY_THERE
+    assert dash.saved == []
+    assert config == before
 
 
-def test_dead_card_is_pointed_at_the_new_device_in_place() -> None:
-    old = {"type": CARD_TYPE, "device": DEAD, "name": "Drill", "layout": "compact"}
+def test_a_card_for_another_device_is_left_alone_and_the_new_one_appended() -> None:
+    old = {"type": CARD_TYPE, "device": OTHER, "name": "Drill", "layout": "compact"}
     config = _with_cards({"type": "entities"}, old, {"type": "markdown"})
-    new = cs.with_dead_card_repointed(config, CARD_TYPE, DEVICE, _live(DEVICE))
-    cards = new["views"][0]["sections"][0]["cards"]
-    assert cards[1] == {"type": CARD_TYPE, "device": DEVICE, "name": "Drill", "layout": "compact"}
-    assert len(cards) == 3 and len(new["views"][0]["sections"]) == 1
-    assert config["views"][0]["sections"][0]["cards"][1]["device"] == DEAD, "the original is not changed"
-
-
-def test_a_card_for_a_device_that_still_exists_is_left_alone() -> None:
-    config = _with_cards({"type": CARD_TYPE, "device": LIVE_OTHER})
-    assert cs.with_dead_card_repointed(config, CARD_TYPE, DEVICE, _live(DEVICE, LIVE_OTHER)) is None
-
-
-def test_only_the_first_dead_card_moves_and_other_types_never() -> None:
-    config = _with_cards(
-        {"type": "custom:other-card", "device": DEAD},
-        {"type": CARD_TYPE, "device": DEAD},
-        {"type": CARD_TYPE, "device": "device0dea2"},
-        {"type": CARD_TYPE},
-    )
-    new = cs.with_dead_card_repointed(config, CARD_TYPE, DEVICE, _live(DEVICE))
-    cards = new["views"][0]["sections"][0]["cards"]
-    assert [c.get("device") for c in cards] == [DEAD, DEVICE, "device0dea2", None]
-
-
-def test_nothing_moves_when_the_new_device_already_has_a_card() -> None:
-    config = _with_cards({"type": CARD_TYPE, "device": DEAD}, {"type": CARD_TYPE, "device": DEVICE})
-    assert cs.with_dead_card_repointed(config, CARD_TYPE, DEVICE, _live(DEVICE)) is None
-
-
-def test_add_card_repoints_a_dead_card_instead_of_adding(monkeypatch: pytest.MonkeyPatch) -> None:
-    dash = FakeDashboard(_with_cards({"type": CARD_TYPE, "device": DEAD, "name": "Drill"}), title="Home")
-    monkeypatch.setattr(cs, "live_device_check", lambda hass: _live(DEVICE))
-    hass = hass_with({"lovelace": dash})
-    card = {"type": CARD_TYPE, "device": DEVICE}
-    assert run(cs.async_add_card(hass, "lovelace", card)) == cs.REPOINTED
-    assert dash.saved[-1] == _with_cards({"type": CARD_TYPE, "device": DEVICE, "name": "Drill"})
-    assert run(cs.async_add_card(hass, "lovelace", card)) == cs.ALREADY_THERE
-    assert len(dash.saved) == 1
-
-
-def test_add_card_appends_when_the_other_card_is_live(monkeypatch: pytest.MonkeyPatch) -> None:
-    dash = FakeDashboard(_with_cards({"type": CARD_TYPE, "device": LIVE_OTHER}))
-    monkeypatch.setattr(cs, "live_device_check", lambda hass: _live(DEVICE, LIVE_OTHER))
+    before = copy.deepcopy(config)
+    dash = FakeDashboard(config)
     assert run(cs.async_add_card(hass_with({"lovelace": dash}), "lovelace", {"type": CARD_TYPE, "device": DEVICE})) == cs.ADDED
+    assert len(dash.saved) == 1
+    saved = dash.saved[0]
+    sections = saved["views"][0]["sections"]
+    assert sections[0] == before["views"][0]["sections"][0], "every existing card is kept as it was"
+    assert sections[1:] == [{"type": "grid", "cards": [{"type": CARD_TYPE, "device": DEVICE}]}]
+    assert config == before, "the loaded config is not changed in place"
+
+
+def test_masonry_card_for_another_device_is_left_alone_and_the_new_one_appended() -> None:
+    old = {"type": CARD_TYPE, "device": OTHER, "name": "Drill"}
+    dash = FakeDashboard({"views": [{"title": "Home", "cards": [old]}]})
+    assert run(cs.async_add_card(hass_with({"lovelace": dash}), "lovelace", {"type": CARD_TYPE, "device": DEVICE})) == cs.ADDED
+    assert dash.saved[0]["views"][0]["cards"] == [
+        {"type": CARD_TYPE, "device": OTHER, "name": "Drill"},
+        {"type": CARD_TYPE, "device": DEVICE},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("config", "where"),
+    [
+        ({"views": [{"type": "sections", "sections": []}]}, lambda c: c["views"][0]["sections"]),
+        ({"views": [{"type": "sections"}]}, lambda c: c["views"][0]["sections"]),
+        ({"views": [{"title": "Home"}]}, lambda c: c["views"][0]["cards"]),
+    ],
+)
+def test_an_empty_dashboard_gets_one_card(config: dict, where: Any) -> None:
+    dash = FakeDashboard(config)
+    assert run(cs.async_add_card(hass_with({"lovelace": dash}), "lovelace", {"type": CARD_TYPE, "device": DEVICE})) == cs.ADDED
+    assert len(dash.saved) == 1
+    added = where(dash.saved[0])
+    assert len(added) == 1
+    assert cs.has_card(dash.saved[0], CARD_TYPE, DEVICE)
+
+
+def test_finish_with_a_card_for_another_device_appends(monkeypatch: pytest.MonkeyPatch) -> None:
+    dash = FakeDashboard(_with_cards({"type": CARD_TYPE, "device": OTHER}), title="Home")
+    monkeypatch.setattr(cs, "device_id_for_entry", lambda hass, entry_id: DEVICE)
+    result = run(cs.async_finish_card(hass_with({"lovelace": dash}), _result(), "lovelace", CARD_TYPE))
+    assert result["description"] == "ready_card"
     sections = dash.saved[-1]["views"][0]["sections"]
-    assert sections[0]["cards"] == [{"type": CARD_TYPE, "device": LIVE_OTHER}]
+    assert sections[0]["cards"] == [{"type": CARD_TYPE, "device": OTHER}]
     assert sections[-1]["cards"] == [{"type": CARD_TYPE, "device": DEVICE}]
 
 
-def test_a_failing_registry_check_falls_back_to_appending(monkeypatch: pytest.MonkeyPatch) -> None:
-    def boom(hass: Any) -> Any:
-        raise RuntimeError("registry gone")
-
-    dash = FakeDashboard(_with_cards({"type": CARD_TYPE, "device": DEAD}))
-    monkeypatch.setattr(cs, "live_device_check", boom)
-    assert run(cs.async_add_card(hass_with({"lovelace": dash}), "lovelace", {"type": CARD_TYPE, "device": DEVICE})) == cs.ADDED
-    assert len(dash.saved[-1]["views"][0]["sections"]) == 2
-
-
-def test_registry_is_not_read_without_another_card(monkeypatch: pytest.MonkeyPatch) -> None:
-    def never(hass: Any) -> Any:
-        raise AssertionError("no lookup needed")
-
-    monkeypatch.setattr(cs, "live_device_check", never)
-    dash = FakeDashboard(SECTIONS)
-    assert run(cs.async_add_card(hass_with({"lovelace": dash}), "lovelace", {"type": CARD_TYPE, "device": DEVICE})) == cs.ADDED
-
-
-def test_finish_after_a_repoint_uses_the_card_screen(monkeypatch: pytest.MonkeyPatch) -> None:
-    dash = FakeDashboard(_with_cards({"type": CARD_TYPE, "device": DEAD}), title="Home")
+def test_finish_when_the_card_is_already_there_saves_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
+    dash = FakeDashboard(_with_cards({"type": CARD_TYPE, "device": DEVICE}), title="Home")
     monkeypatch.setattr(cs, "device_id_for_entry", lambda hass, entry_id: DEVICE)
-    monkeypatch.setattr(cs, "live_device_check", lambda hass: _live(DEVICE))
     result = run(cs.async_finish_card(hass_with({"lovelace": dash}), _result(), "lovelace", CARD_TYPE))
     assert result["description"] == "ready_card"
-    assert dash.saved[-1] == _with_cards({"type": CARD_TYPE, "device": DEVICE})
+    assert dash.saved == []
+
+
+def test_nothing_repoints_cards_any_more() -> None:
+    for name in ("with_dead_card_repointed", "live_device_check", "other_devices", "REPOINTED"):
+        assert not hasattr(cs, name), name

@@ -58,7 +58,7 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
    - **Sign in to Zepp once (recommended).** Enter the email and password you use in the Zepp app. Home Assistant signs in, reads your strap's key, signs out, and forgets the password. It then checks the key with the strap before saving anything. This turns on every sensor.
    - **I already have the key.** Paste the 32-character key from Gadgetbridge or [`huami-token`](https://codeberg.org/argrento/huami-token). It is checked with the strap the same way.
    - **Heart rate and battery only.** No key. Turn on **Heart Rate Broadcast** for the strap in the Zepp app.
-4. Last, Home Assistant offers to put the strap's card on a dashboard. Pick one, or **Not now**. The done screen says where the card went. Only dashboards you have edited yourself are offered, so a dashboard Home Assistant builds for you is never replaced.
+4. Last, Home Assistant offers to put the strap's card on a dashboard. Pick one, or **Not now**. The done screen says where the card went. Only dashboards you have edited yourself are offered, so a dashboard Home Assistant builds for you is never replaced. The card is added at the end of that dashboard's first view that can hold cards, and nothing else on the dashboard is changed.
 
 To add or change the key later, open the integration, then the three-dot menu on the row with the gear, and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
 

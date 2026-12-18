@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1, 2026-12-17
+
+Changed after review in the HACS store submission.
+
+- Adding the card to a dashboard during setup now only ever appends it. If the dashboard already has this strap's card, nothing is added. Otherwise the card goes at the end of the dashboard's first view that can hold cards, and every card already there is left exactly as it was. Before, a card left behind by a removed strap was pointed at the new one, which changed a card the setup screen had not mentioned. The setup screen now says what happens.
+
 ## 0.2.0, 2026-12-17
 
 - **Sign in to Zepp once and you are done.** Setup can get your strap's key from your Zepp account, so you no longer need a command-line tool. Your email and password are used once, sent only to Zepp's own servers over HTTPS, and not saved. Only the strap's key is kept. You can still paste a key, or use heart rate and battery only.

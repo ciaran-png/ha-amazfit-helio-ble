@@ -177,7 +177,7 @@
       },
       "add_card": {
         "title": "Add the card to a dashboard?",
-        "description": "Put the {name} card on a dashboard now. It goes at the end, and you can move or remove it later.",
+        "description": "Put the {name} card on a dashboard now. The card is added at the end of the first view on that dashboard that can hold cards, and nothing else on the dashboard is changed. If that dashboard already has a card for {name}, nothing is added. You can move or remove the card later.",
         "data": {
           "dashboard": "Dashboard"
         },

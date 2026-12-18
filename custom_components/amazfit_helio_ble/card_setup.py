@@ -1,7 +1,7 @@
 """Load the card early, and put it on a dashboard when the user asks.
 
-The same file ships in the Amazfit Helio Strap, DEWALT Tool Connect and
-Milwaukee ONE-KEY integrations, word for word.
+The same file ships in the Amazfit Helio Strap, DEWALT Tool Connect, eufy
+SmartTrack and Milwaukee ONE-KEY integrations, word for word.
 
 Loading. In storage resource mode (the default) the card is a Lovelace
 resource, because the frontend reads resources when a page first opens a
@@ -11,13 +11,10 @@ resource mode, or if anything goes wrong, the card falls back to
 two is used in a run, so the card never loads twice.
 
 Adding. Only storage dashboards with their own saved views qualify. The card
-is appended: a new section at the end of a sections view, or a new card at
-the end of a masonry view. Nothing else in the dashboard changes, with one
-exception: when the dashboard already holds a card of the same type for a
-device that is no longer in the device registry (the device was removed, for
-example to add a replacement), that one card is pointed at the new device
-instead, in its place and with its other settings kept, so no dead card is
-left beside the new one.
+is only ever appended: a new section at the end of the first view that can
+hold it if that is a sections view, or a new card at the end of it if it is a
+masonry view. If the dashboard already has a card of the same type for this
+device, nothing is saved. No existing card is ever changed or moved.
 
 The pure helpers at the top take plain dicts so they test without Home
 Assistant. Home Assistant is imported inside the functions that need it.
@@ -28,7 +25,6 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
-from collections.abc import Callable
 from typing import Any
 
 _LOGGER = logging.getLogger(__name__)
@@ -39,7 +35,6 @@ NOT_NOW = "not_now"
 WRITE_TIMEOUT = 10
 
 ADDED = "added"
-REPOINTED = "repointed"
 ALREADY_THERE = "already_there"
 FAILED = "failed"
 
@@ -84,48 +79,6 @@ def has_card(node: Any, card_type: str, device_id: str) -> bool:
     if isinstance(node, list):
         return any(has_card(value, card_type, device_id) for value in node)
     return False
-
-
-def _cards_of_type(node: Any, card_type: str) -> list[dict[str, Any]]:
-    """Return every card of this type in node, in dashboard order."""
-    found: list[dict[str, Any]] = []
-    if isinstance(node, dict):
-        if node.get("type") == card_type:
-            found.append(node)
-        for value in node.values():
-            found.extend(_cards_of_type(value, card_type))
-    elif isinstance(node, list):
-        for value in node:
-            found.extend(_cards_of_type(value, card_type))
-    return found
-
-
-def other_devices(config: Any, card_type: str, device_id: str) -> list[str]:
-    """Return the device ids of cards of this type that point at another device."""
-    return [
-        card["device"]
-        for card in _cards_of_type(config, card_type)
-        if isinstance(card.get("device"), str) and card["device"] and card["device"] != device_id
-    ]
-
-
-def with_dead_card_repointed(
-    config: dict[str, Any], card_type: str, device_id: str, is_live: Callable[[str], bool]
-) -> dict[str, Any] | None:
-    """Return a copy of config with the first dead card pointed at device_id, or None.
-
-    A dead card is a card of this type whose device is_live says is gone. Only
-    that card's device changes; its place and other settings stay.
-    """
-    if has_card(config, card_type, device_id):
-        return None
-    new = copy.deepcopy(config)
-    for card in _cards_of_type(new, card_type):
-        old = card.get("device")
-        if isinstance(old, str) and old and old != device_id and not is_live(old):
-            card["device"] = device_id
-            return new
-    return None
 
 
 def with_card(config: dict[str, Any], card: dict[str, Any]) -> dict[str, Any] | None:
@@ -269,11 +222,11 @@ def dashboard_title(hass: Any, key: str) -> str:
 
 
 async def async_add_card(hass: Any, key: str, card: dict[str, Any]) -> str:
-    """Put the card on a dashboard once. Return ADDED, REPOINTED, ALREADY_THERE or FAILED.
+    """Append the card to a dashboard once. Return ADDED, ALREADY_THERE or FAILED.
 
-    A dead card of the same type is pointed at the new device (REPOINTED)
-    rather than adding a second card. If that check fails for any reason, the
-    card is appended as usual.
+    If the dashboard already has a card of this type for this device, nothing
+    is saved. Otherwise the card is appended and every existing card is left
+    as it was.
     """
     try:
         async with asyncio.timeout(WRITE_TIMEOUT):
@@ -283,17 +236,6 @@ async def async_add_card(hass: Any, key: str, card: dict[str, Any]) -> str:
                 return FAILED
             if has_card(config, card["type"], card["device"]):
                 return ALREADY_THERE
-            repointed = None
-            if other_devices(config, card["type"], card["device"]):
-                try:
-                    repointed = with_dead_card_repointed(
-                        config, card["type"], card["device"], live_device_check(hass)
-                    )
-                except Exception:  # noqa: BLE001
-                    _LOGGER.debug("Could not check the dashboard for an old card", exc_info=True)
-            if repointed is not None:
-                await dashboard.async_save(repointed)
-                return REPOINTED
             new = with_card(config, card)
             if new is None:
                 return FAILED
@@ -302,14 +244,6 @@ async def async_add_card(hass: Any, key: str, card: dict[str, Any]) -> str:
         _LOGGER.warning("Could not add the card to the %s dashboard", key, exc_info=True)
         return FAILED
     return ADDED
-
-
-def live_device_check(hass: Any) -> Callable[[str], bool]:
-    """Return a test for whether a device id is still in the device registry."""
-    from homeassistant.helpers import device_registry as dr  # noqa: PLC0415
-
-    registry = dr.async_get(hass)
-    return lambda device_id: registry.async_get(device_id) is not None
 
 
 def device_id_for_entry(hass: Any, entry_id: str) -> str | None:
@@ -344,7 +278,7 @@ async def async_finish_card(
         _LOGGER.warning("Could not add the card", exc_info=True)
         outcome = FAILED
     if base:
-        result["description"] = f"{base}_card" if outcome in (ADDED, REPOINTED, ALREADY_THERE) else f"{base}_card_failed"
+        result["description"] = f"{base}_card" if outcome in (ADDED, ALREADY_THERE) else f"{base}_card_failed"
     placeholders = dict(result.get("description_placeholders") or {})
     placeholders["dashboard"] = title
     result["description_placeholders"] = placeholders
