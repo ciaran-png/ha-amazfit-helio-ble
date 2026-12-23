@@ -26,12 +26,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import datetime as dt
+import logging
 import math
 import os
 import struct
 import zlib
 
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+_LOGGER = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # BLE Identifiers (Amazfit Helio Strap — Model A2445, FCC ID: 2AC8UA2445)
@@ -801,6 +804,130 @@ def parse_zlib_1s_hr_4c(compressed_bytes: bytes) -> list[tuple[int, int]]:
         ts, bpm = struct.unpack_from("<IB", raw, off)
         if 30 <= bpm <= 240:
             out.append((ts, bpm))
+    return out
+
+
+# Further Endpoint 0x004B log types, checked on FW 3.3.6.5 against the per-minute log (dtype 0x01).
+FETCH_SKIN_TEMPERATURE = 0x2E
+FETCH_BREATHING_RATE = 0x38
+FETCH_SLEEP_SESSION = 0x48
+FETCH_SLEEP_HRV = 0x49
+
+SLEEP_RECORD_SIZE = 594
+SKIN_TEMPERATURE_RECORD_SIZE = 8
+SLEEP_MAX_STAGES = 100
+SLEEP_STAGE_NAMES = {4: "light", 5: "deep", 7: "awake", 8: "rem"}
+
+
+@dataclass(frozen=True)
+class HelioSleepStage:
+    """One run of a single sleep stage; `end` is exclusive."""
+
+    stage: str
+    start: dt.datetime
+    end: dt.datetime
+
+
+@dataclass(frozen=True)
+class HelioSleepNight:
+    """One night as the strap's own sleep analysis recorded it. Times are UTC, durations minutes."""
+
+    start: dt.datetime
+    end: dt.datetime
+    score: int | None
+    light_min: int
+    deep_min: int
+    rem_min: int
+    awake_min: int
+    stages: tuple[HelioSleepStage, ...]
+
+    @property
+    def asleep_min(self) -> int:
+        return self.light_min + self.deep_min + self.rem_min
+
+
+def parse_sleep_sessions_48(stream_bytes: bytes) -> list[HelioSleepNight]:
+    """Decode Endpoint 0x004B dtype=0x48 594-byte sleep records, in the order the strap sent them.
+
+    Minutes in a record count from local midnight of the day before the one it is filed under. A day
+    without a main sleep (start 0, end 0xFFFF) has no night. A record whose fields contradict each
+    other is left out rather than guessed at, with a debug line saying why.
+    """
+    nights: list[HelioSleepNight] = []
+    for off in range(0, (len(stream_bytes) // SLEEP_RECORD_SIZE) * SLEEP_RECORD_SIZE, SLEEP_RECORD_SIZE):
+        rec = stream_bytes[off : off + SLEEP_RECORD_SIZE]
+        midnight = struct.unpack_from("<I", rec, 4)[0]
+        start_min, end_min = struct.unpack_from("<HH", rec, 10)
+        score, count = rec[22], rec[84]
+        if midnight == 0 or end_min == 0xFFFF:
+            continue
+        base = dt.datetime.fromtimestamp(midnight, dt.timezone.utc) - dt.timedelta(days=1)
+        stages: list[HelioSleepStage] = []
+        problem = None
+        if not 0 < end_min - start_min <= 1440:
+            problem = f"it runs from minute {start_min} to minute {end_min}"
+        elif not 0 < count <= SLEEP_MAX_STAGES:
+            problem = f"it lists {count} stages"
+        previous_end = 0
+        for i in range(count if problem is None else 0):
+            first, last, code = struct.unpack_from("<HHB", rec, 86 + 5 * i)
+            if first < previous_end or last < first:
+                problem = f"stage {i + 1} of {count} runs from minute {first} to minute {last}, out of order"
+                break
+            previous_end = last + 1
+            stages.append(
+                HelioSleepStage(
+                    SLEEP_STAGE_NAMES.get(code, "unknown"),
+                    base + dt.timedelta(minutes=first),
+                    base + dt.timedelta(minutes=last + 1),
+                )
+            )
+        if problem is not None:
+            _LOGGER.debug("Sleep record filed under %s left out: %s", base + dt.timedelta(days=1), problem)
+            continue
+        rem, light, deep, awake = struct.unpack_from("<4H", rec, 586)
+        nights.append(
+            HelioSleepNight(
+                start=base + dt.timedelta(minutes=start_min),
+                end=base + dt.timedelta(minutes=end_min),
+                score=score if 1 <= score <= 100 else None,
+                light_min=light,
+                deep_min=deep,
+                rem_min=rem,
+                awake_min=awake,
+                stages=tuple(stages),
+            )
+        )
+    return nights
+
+
+def parse_skin_temperature_2e(stream_bytes: bytes) -> list[float | None]:
+    """Decode Endpoint 0x004B dtype=0x2E: one 8-byte record per minute, int16 hundredths of a degree at byte 2."""
+    size = SKIN_TEMPERATURE_RECORD_SIZE
+    out: list[float | None] = []
+    for off in range(0, (len(stream_bytes) // size) * size, size):
+        raw = struct.unpack_from("<h", stream_bytes, off + 2)[0]
+        out.append(raw / 100 if 0 < raw < 6000 else None)
+    return out
+
+
+def parse_breathing_rate_38(stream_bytes: bytes) -> list[tuple[int, int]]:
+    """Decode Endpoint 0x004B dtype=0x38 8-byte records -> [(unix_epoch, breaths per minute)]."""
+    return _parse_timed_values(stream_bytes, 8, 1, 60)
+
+
+def parse_sleep_hrv_49(stream_bytes: bytes) -> list[tuple[int, int]]:
+    """Decode Endpoint 0x004B dtype=0x49 6-byte records -> [(unix_epoch, HRV)]."""
+    return _parse_timed_values(stream_bytes, 6, 1, 254)
+
+
+def _parse_timed_values(stream_bytes: bytes, size: int, low: int, high: int) -> list[tuple[int, int]]:
+    """Records of `uint32 epoch, int8 UTC offset in quarter hours, uint8 value`, padded to `size`."""
+    out: list[tuple[int, int]] = []
+    for off in range(0, (len(stream_bytes) // size) * size, size):
+        ts, _tz_quarters, value = struct.unpack_from("<IbB", stream_bytes, off)
+        if low <= value <= high:
+            out.append((ts, value))
     return out
 
 

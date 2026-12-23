@@ -50,7 +50,7 @@ def _hr_log(*samples: tuple[float, int]) -> bytes:
     return zlib.compress(b"".join(struct.pack("<IB", at_poll - int(age), bpm) for age, bpm in samples))
 
 
-def _poll(state: HelioStrapState, minute_hex: str, hr_log: bytes) -> HelioStrapState:
+def _poll(state: HelioStrapState, minute_hex: str, hr_log: bytes, *, night_logs: bool = True) -> HelioStrapState:
     """Run one poll of the extended metrics against canned replies and return the state."""
 
     async def bucket(_client: object, _codec: object, dtype: int, _since: dt.datetime) -> bytes:
@@ -66,9 +66,17 @@ def _poll(state: HelioStrapState, minute_hex: str, hr_log: bytes) -> HelioStrapS
             return_value=parse_minute_records_01(bytes.fromhex(minute_hex))
         )
         coord._fetch_4b_bucket = bucket
+        coord._poll_skin_temperature = AsyncMock()
+        coord._poll_last_night = AsyncMock()
         coord.async_update_listeners = MagicMock()
-        await coord._poll_extended_zepp_metrics(MagicMock(), MagicMock())
-        coord.async_update_listeners.assert_called_once()
+        order: list[str] = []
+        coord.async_update_listeners.side_effect = lambda: order.append("listeners")
+        coord._poll_skin_temperature.side_effect = lambda *_: order.append("skin temperature")
+        coord._poll_last_night.side_effect = lambda *_: order.append("night")
+        await coord._poll_extended_zepp_metrics(MagicMock(), MagicMock(), night_logs=night_logs)
+        # The live values go out first, then the slower logs, then the listeners hear of those too
+        assert order == ["listeners", "skin temperature", *(["night"] if night_logs else []), "listeners"]
+        assert coord._poll_skin_temperature.await_args.args[2] == NOW
 
     asyncio.run(go())
     return state
@@ -127,3 +135,8 @@ def test_live_stream_keeps_its_own_heart_rate() -> None:
         _state(heart_rate_bpm=81, continuous_hr_enabled=True), MINUTE_WORN_64_BPM, _hr_log((5, 77))
     )
     assert state.heart_rate_bpm == 81
+
+
+def test_the_night_logs_are_left_out_when_a_live_session_is_starting() -> None:
+    state = _poll(_state(), MINUTE_WORN_64_BPM, _hr_log((30, 66)), night_logs=False)
+    assert state.heart_rate_bpm == 66

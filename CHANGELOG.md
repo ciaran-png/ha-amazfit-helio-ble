@@ -1,7 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.3.0, 2026-12-23
 
+- **Your night, from the strap itself.** New sensors for the last night: Sleep Score, Sleep Duration, Light, Deep and REM Sleep, Awake During Sleep, Fell Asleep, Woke Up, Sleep Skin Temperature, Sleep Breathing Rate and Sleep HRV. The Sleep Duration sensor lists every stage with its start and end in its `stages` attribute. They read the strap's own records without moving the strap's sync position.
+- **Skin Temperature** shows the newest minute the strap logged while it is on your wrist.
+- Blood oxygen is not included: on the strap this was developed on every stored reading was the same, so there was nothing real to show. See the README.
+- **Fixed: a late reply could be paired with the wrong read.** When the strap answered a log read after the integration had given up on it, the reply was taken for the answer to the next read. The integration now waits for the strap to fall quiet after a failed read, and the new sleep and skin temperature reads check each reply against what was asked.
+- Checked on one strap with firmware 3.3.6.5, against the strap's own minute-by-minute log. Not compared side by side with the Zepp app.
 - With the Continuous 1 Hz Stream off, the Heart Rate sensor no longer shows an old reading after the strap comes off or goes on the charger. The strap's 1-second heart rate log is now used only if the strap is not known to be off the wrist and the newest reading in it is no more than about 3 minutes old. Before, the last reading taken on the wrist could stay on screen for up to about 15 minutes. The 3-minute check relies on the strap's clock agreeing with Home Assistant's and has not yet been checked on a strap.
 
 ## 0.2.3, 2026-12-17

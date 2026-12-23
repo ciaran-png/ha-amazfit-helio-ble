@@ -17,6 +17,7 @@ from homeassistant.const import (
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
     UnitOfLength,
+    UnitOfTemperature,
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
@@ -34,6 +35,18 @@ class HelioSensorDescription(SensorEntityDescription):
     value_fn: Callable[[HelioStrapState], Any]
     attrs_fn: Callable[[HelioStrapState], dict[str, Any] | None] | None = None
     requires_auth: bool = False
+
+
+def _stage_attributes(state: HelioStrapState) -> dict[str, Any] | None:
+    """The night stage by stage, for cards and templates."""
+    if state.last_night is None:
+        return None
+    return {
+        "stages": [
+            {"stage": s.stage, "start": s.start.isoformat(), "end": s.end.isoformat()}
+            for s in state.last_night.stages
+        ]
+    }
 
 
 SENSORS: tuple[HelioSensorDescription, ...] = (
@@ -130,6 +143,121 @@ SENSORS: tuple[HelioSensorDescription, ...] = (
         ),
     ),
     HelioSensorDescription(
+        key="skin_temperature",
+        name="Skin Temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        suggested_display_precision=1,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        icon="mdi:thermometer",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.skin_temperature_c,
+    ),
+    HelioSensorDescription(
+        key="sleep_score",
+        name="Sleep Score",
+        icon="mdi:sleep",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.score if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="sleep_duration",
+        name="Sleep Duration",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        icon="mdi:bed-clock",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.asleep_min if s.last_night else None,
+        attrs_fn=_stage_attributes,
+    ),
+    HelioSensorDescription(
+        key="sleep_light",
+        name="Light Sleep",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        icon="mdi:sleep",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.light_min if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="sleep_deep",
+        name="Deep Sleep",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        icon="mdi:sleep",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.deep_min if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="sleep_rem",
+        name="REM Sleep",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        icon="mdi:sleep",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.rem_min if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="sleep_awake",
+        name="Awake During Sleep",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        icon="mdi:sleep-off",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.awake_min if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="sleep_start",
+        name="Fell Asleep",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:weather-night",
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.start if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="sleep_end",
+        name="Woke Up",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        icon="mdi:weather-sunset-up",
+        requires_auth=True,
+        value_fn=lambda s: s.last_night.end if s.last_night else None,
+    ),
+    HelioSensorDescription(
+        key="night_skin_temperature",
+        name="Sleep Skin Temperature",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        suggested_display_precision=1,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        icon="mdi:thermometer",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.night_skin_temperature_c,
+    ),
+    HelioSensorDescription(
+        key="night_breathing_rate",
+        name="Sleep Breathing Rate",
+        native_unit_of_measurement="br/min",
+        icon="mdi:lungs",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.night_breathing_rate,
+    ),
+    HelioSensorDescription(
+        key="night_hrv",
+        name="Sleep HRV",
+        native_unit_of_measurement=UnitOfTime.MILLISECONDS,
+        icon="mdi:waveform",
+        state_class=SensorStateClass.MEASUREMENT,
+        requires_auth=True,
+        value_fn=lambda s: s.night_hrv_ms,
+    ),
+    HelioSensorDescription(
         key="battery",
         name="Battery",
         device_class=SensorDeviceClass.BATTERY,
@@ -185,6 +313,8 @@ class HelioBleSensor(HelioBleEntity, SensorEntity):
     """Representation of an Amazfit Helio Strap telemetry sensor."""
 
     entity_description: HelioSensorDescription
+    # Up to a hundred entries a night: shown, but not written to the recorder.
+    _unrecorded_attributes = frozenset({"stages"})
 
     def __init__(self, coordinator: HelioBleCoordinator, desc: HelioSensorDescription) -> None:
         super().__init__(coordinator, desc.key)

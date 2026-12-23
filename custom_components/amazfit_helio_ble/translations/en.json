@@ -262,6 +262,42 @@
       "activity_state": {
         "name": "Activity State"
       },
+      "skin_temperature": {
+        "name": "Skin Temperature"
+      },
+      "sleep_score": {
+        "name": "Sleep Score"
+      },
+      "sleep_duration": {
+        "name": "Sleep Duration"
+      },
+      "sleep_light": {
+        "name": "Light Sleep"
+      },
+      "sleep_deep": {
+        "name": "Deep Sleep"
+      },
+      "sleep_rem": {
+        "name": "REM Sleep"
+      },
+      "sleep_awake": {
+        "name": "Awake During Sleep"
+      },
+      "sleep_start": {
+        "name": "Fell Asleep"
+      },
+      "sleep_end": {
+        "name": "Woke Up"
+      },
+      "night_skin_temperature": {
+        "name": "Sleep Skin Temperature"
+      },
+      "night_breathing_rate": {
+        "name": "Sleep Breathing Rate"
+      },
+      "night_hrv": {
+        "name": "Sleep HRV"
+      },
       "battery": {
         "name": "Battery"
       },
@@ -314,7 +350,7 @@
         },
         "dtype": {
           "name": "Log type",
-          "description": "Log to read: 1 is the per-minute wear, sleep, movement and heart-rate log; 19 is the per-minute stress log."
+          "description": "Log to read: 1 is the per-minute wear, sleep, movement and heart-rate log; 19 is the per-minute stress log; 46 is skin temperature; 56 breathing rate; 72 the nightly sleep records; 73 HRV during sleep."
         },
         "timeout": {
           "name": "Timeout",

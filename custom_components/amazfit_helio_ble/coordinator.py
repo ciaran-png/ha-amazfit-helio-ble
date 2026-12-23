@@ -6,6 +6,7 @@ from collections import deque
 import datetime as dt
 from datetime import timedelta
 import logging
+import statistics
 import struct
 import time
 from typing import Any
@@ -50,6 +51,12 @@ from .protocol import (
     ENDPOINT_SENSOR_FETCH,
     ENDPOINT_SERVICES,
     ENDPOINT_STEPS,
+    FETCH_BREATHING_RATE,
+    FETCH_SKIN_TEMPERATURE,
+    FETCH_SLEEP_HRV,
+    FETCH_SLEEP_SESSION,
+    SKIN_TEMPERATURE_RECORD_SIZE,
+    HelioSleepNight,
     HELIO_DEFAULT_NAME,
     HUAMI_COMPANY_ID,
     HelioMinuteSample,
@@ -69,11 +76,15 @@ from .protocol import (
     parse_auth_key_hex,
     parse_battery_0029,
     parse_ble_heart_rate_measurement,
+    parse_breathing_rate_38,
     parse_exertion_summary_0022,
     parse_latest_stress_13,
     parse_minute_records_01,
     parse_service_directory_0000,
+    parse_skin_temperature_2e,
     parse_sleep_event_001d,
+    parse_sleep_hrv_49,
+    parse_sleep_sessions_48,
     parse_zlib_1s_hr_4c,
 )
 
@@ -89,6 +100,57 @@ _MINUTE_LOG_MAX_RUNS = 4
 # The 1 s heart rate log is read 15 minutes back. Its newest sample is the current heart rate only
 # while it is this close to now; an older one is the last reading before the strap stopped measuring.
 _HR_LOG_MAX_AGE_S = 180.0
+# The strap files one sleep record per day and may revise it, so it is looked at now and then, not on
+# every poll. The logs that go with a night are read only when that record is new or has changed.
+_NIGHT_CHECK_INTERVAL_S = 1800.0
+_NIGHT_LOOK_BACK = timedelta(days=3)
+_NIGHT_MAX_ATTEMPTS = 3
+_NIGHT_FETCH_TIMEOUT_S = 20.0
+# Through a proxy the last packets of a long log can land after the strap's closing reply.
+_NIGHT_FETCH_DRAIN_S = 0.5
+# A night's other logs can trail its sleep record: one that is still empty is asked for again
+# until this long after waking.
+_NIGHT_LOGS_LATE = timedelta(hours=2)
+# A reply is one unbroken run of records, so the skin temperature log is read on from each gap,
+# this many runs at most.
+_NIGHT_MAX_RUNS = 4
+# The newest minute of the skin temperature log counts as current only while it is this close to now.
+# Long enough to ride out two failed reads at the default three-minute poll
+_SKIN_TEMPERATURE_MAX_AGE = timedelta(minutes=10)
+# After a transfer that went wrong the strap may still be sending. Before the next request it is
+# given this long without a reply or a packet, within this limit.
+_4B_SETTLE_QUIET_S = 1.0
+_4B_SETTLE_MAX_S = 6.0
+# The strap answers with records from the requested time on (a log of one record a minute starts at
+# the top of that minute). Its clock may run a little ahead of this one.
+_4B_REPLY_EARLY = timedelta(minutes=1)
+_4B_CLOCK_AHEAD = timedelta(minutes=5)
+
+
+def _in_order_payload(packets: list[bytes]) -> bytes:
+    """The payload of the 0x004B data packets that arrived in order from sequence 0, up to the first gap."""
+    out = bytearray()
+    expected_seq = 0
+    prev_pkt: bytes | None = None
+    for pkt in packets:
+        if not pkt:
+            break
+        if prev_pkt is not None and pkt == prev_pkt:
+            continue
+        prev_pkt = pkt
+        if pkt[0] != (expected_seq & 0xFF):
+            break
+        expected_seq += 1
+        out.extend(pkt[1:])
+    return bytes(out)
+
+
+def _describe_failed_transfer(result: dict[str, Any]) -> str:
+    """What a failed 0x004B transfer got as far as, for the debug log."""
+    return (
+        f"{result['error']}; start reply {bytes(result['start_header'][:7]).hex() or 'none'}, "
+        f"{len(result['packets'])} packets, closing reply {bytes(result['done_header'] or b'').hex() or 'none'}"
+    )
 
 
 def _build_4b_ts(when: dt.datetime) -> bytes:
@@ -151,9 +213,20 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._4b_event = asyncio.Event()
         self._4b_last_hdr: bytes = b""
         self._4b_packets: list[bytes] = []
+        # Set after a transfer that went wrong: a late reply to it must not answer the next request
+        self._4b_unsettled: bool = False
 
         self._rr_window: deque[tuple[float, float]] = deque()
         self._last_sleep_push_mono: float = float("-inf")
+        self._last_night_check_mono: float = float("-inf")
+        self._night_attempts: int = 0
+        # When the newest skin temperature minute was logged, and its value
+        self._skin_temperature: tuple[dt.datetime, float] | None = None
+        # The newest night read from the strap, its figure from each log read so far, and the logs
+        # still to be read
+        self._night: HelioSleepNight | None = None
+        self._night_values: dict[int, float] = {}
+        self._night_logs_due: set[int] = set()
         self._last_rx_mono: float = time.monotonic()
         self._stall_timeout_s: float = max(_STALL_FLOOR_S, 2.0 * poll_s + 60.0)
         # Consecutive sessions that failed because the service table had no Zepp characteristic.
@@ -247,6 +320,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             return
         self.state.in_range = False
         self.state.heart_rate_bpm = None
+        # Nothing is polled while the strap is away, so nothing would age this reading out
+        self._skin_temperature = None
+        self.state.skin_temperature_c = None
         self.async_update_listeners()
 
     def _get_ble_device(self) -> Any:
@@ -351,10 +427,86 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         complete_timeout: float = 4.5,
         drain_s: float = 0.05,
     ) -> dict[str, Any]:
+        """Run one 0x004B bucket read, on a channel no earlier read is still answering on."""
+        if self._4b_unsettled:
+            await self._settle_4b(client, codec)
+        # Until this read is known to have ended cleanly, including when it raises
+        self._4b_unsettled = True
+        result = await self._run_4b_transaction(
+            client, codec, dtype, since, start_timeout=start_timeout, complete_timeout=complete_timeout, drain_s=drain_s
+        )
+        self._4b_unsettled = result["error"] is not None
+        return result
+
+    async def _settle_4b(self, client: BleakClient, codec: ZeppChunkCodec) -> None:
+        """Close a transfer that went wrong and wait until the strap has stopped sending.
+
+        The strap sometimes answers seconds late. A reply that arrives after its request was given
+        up on would be taken for the answer to the next one, and pair that request with the wrong
+        header or the wrong data.
+        """
+        self._4b_expected_cmd = None
+        try:
+            await self._send_zepp(client, codec, ENDPOINT_SENSOR_FETCH, b"\x03\x00", encrypt=False)
+            deadline = time.monotonic() + _4B_SETTLE_MAX_S
+            while client.is_connected and time.monotonic() < deadline:
+                packets_seen = len(self._4b_packets)
+                self._4b_event.clear()
+                try:
+                    await asyncio.wait_for(self._4b_event.wait(), timeout=_4B_SETTLE_QUIET_S)
+                except asyncio.TimeoutError:
+                    if len(self._4b_packets) == packets_seen:
+                        break
+        finally:
+            self._4b_packets.clear()
+            self._4b_unsettled = False
+
+    def _first_record_time(
+        self,
+        dtype: int,
+        result: dict[str, Any],
+        since: dt.datetime,
+        now: dt.datetime,
+        record_size: int | None = None,
+    ) -> dt.datetime | None:
+        """When the first record of a reply was logged, or None if the reply cannot answer this request.
+
+        A reply that starts before the requested time, or announces more one-a-minute records than
+        fit between its start and now, is the late answer to another request.
+        """
+        header = parse_4b_start_header(result["start_header"])
+        fits = header is not None and since - _4B_REPLY_EARLY <= header[1] <= now + _4B_CLOCK_AHEAD
+        if fits and record_size is not None:
+            count, first = header
+            minutes = max(0, int((now + _4B_CLOCK_AHEAD - first).total_seconds() // 60)) + 2
+            fits = count % record_size == 0 and count <= minutes * record_size
+        if not fits:
+            self._4b_unsettled = True
+            _LOGGER.debug(
+                "0x4B dtype=0x%02X: start reply %s does not fit a request from %s; discarding",
+                dtype,
+                bytes(result["start_header"][:15]).hex() or "none",
+                since,
+            )
+            return None
+        return header[1]
+
+    async def _run_4b_transaction(
+        self,
+        client: BleakClient,
+        codec: ZeppChunkCodec,
+        dtype: int,
+        since: dt.datetime,
+        *,
+        start_timeout: float,
+        complete_timeout: float,
+        drain_s: float,
+    ) -> dict[str, Any]:
         """Run one non-destructive 0x004B bucket read and report every stage of it.
 
         Closes with 0x03 0x00 so the strap's own sync cursor is preserved. `raw` holds the reassembled
-        stream only when the sequence counters and the CRC-32 both check out.
+        stream only when the sequence counters and the CRC-32 both check out. When a transfer is cut
+        short, `partial` holds the start of the stream that did arrive in order; it has no checksum.
         """
         result: dict[str, Any] = {
             "start_header": b"",
@@ -365,6 +517,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             "seq_ok": None,
             "crc_ok": None,
             "raw": b"",
+            "partial": b"",
             "error": None,
         }
         self._4b_packets.clear()
@@ -397,7 +550,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             else:
                 result["error"] = "no completion reply from the strap"
             self._4b_expected_cmd = None
+            result["packets"] = list(self._4b_packets)
             if not client.is_connected:
+                result["partial"] = _in_order_payload(result["packets"])
                 return result
 
             if done_hdr is not None and len(done_hdr) >= 7 and done_hdr[:3] == b"\x10\x02\x01":
@@ -445,6 +600,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         )
                 else:
                     result["error"] = "sequence mismatch"
+                    result["partial"] = bytes(assembled)
                     _LOGGER.debug(
                         "0x4B dtype=0x%02X sequence mismatch (units=%d, pkts=%d, seqs=%s); discarding",
                         dtype,
@@ -452,6 +608,15 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         len(packets),
                         [p[0] for p in packets[:12] if p],
                     )
+
+            else:
+                if done_hdr is not None:
+                    # Seen as `10 02 32` part-way through a long log
+                    result["done_header"] = done_hdr
+                    result["error"] = "the strap ended the transfer early"
+                    await asyncio.sleep(drain_s)
+                    result["packets"] = list(self._4b_packets)
+                result["partial"] = _in_order_payload(result["packets"])
 
         self._4b_expected_cmd = 0x03
         self._4b_event.clear()
@@ -466,6 +631,178 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         """Non-destructively read & CRC-verify a 0x004B telemetry bucket (closes with 0x03 0x00)."""
         result = await self._fetch_4b_transaction(client, codec, dtype, since)
         return result["raw"]
+
+    async def _poll_skin_temperature(
+        self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime
+    ) -> None:
+        """Read the newest minute of the skin temperature log. It is a skin reading only while the strap is worn.
+
+        A read now and then fails. The last reading then stays on show until it is too old to pass
+        for the current one.
+        """
+        if self.state.worn_on_wrist is not True:
+            self._skin_temperature = None
+            self.state.skin_temperature_c = None
+            return
+        since = now - _SKIN_TEMPERATURE_MAX_AGE
+        result = await self._fetch_4b_transaction(client, codec, FETCH_SKIN_TEMPERATURE, since)
+        first = None
+        if result["raw"]:
+            first = self._first_record_time(FETCH_SKIN_TEMPERATURE, result, since, now, SKIN_TEMPERATURE_RECORD_SIZE)
+        elif result["declared_units"] != 0:
+            _LOGGER.debug("Skin temperature log read failed (%s)", _describe_failed_transfer(result))
+        if first is not None:
+            readings = [
+                (first + timedelta(minutes=i), t)
+                for i, t in enumerate(parse_skin_temperature_2e(result["raw"]))
+                if t is not None
+            ]
+            if readings:
+                self._skin_temperature = readings[-1]
+        reading = self._skin_temperature
+        if reading is not None and abs(now - reading[0]) > _SKIN_TEMPERATURE_MAX_AGE:
+            reading = self._skin_temperature = None
+        self.state.skin_temperature_c = reading[1] if reading is not None else None
+
+    async def _poll_last_night(self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime) -> None:
+        """Look for the newest night now and then, and read what is still missing of it.
+
+        A read that fails is tried again at the next poll, a few times at most: the logs are long,
+        and every read costs the strap battery.
+        """
+        mono = time.monotonic()
+        if mono - self._last_night_check_mono < _NIGHT_CHECK_INTERVAL_S:
+            return
+        self._night_attempts += 1
+        done = False
+        try:
+            done = await self._read_last_night(client, codec, now)
+        finally:
+            # Also when the link dropped part-way: a poor link is not asked again on every poll
+            if done or self._night_attempts >= _NIGHT_MAX_ATTEMPTS:
+                self._last_night_check_mono = mono
+                self._night_attempts = 0
+
+    async def _read_last_night(self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime) -> bool:
+        """Return True once the newest night and all its logs are in hand."""
+        since = now - _NIGHT_LOOK_BACK
+        record = await self._fetch_night_log(client, codec, FETCH_SLEEP_SESSION, since, now)
+        if record is None:
+            return False
+        nights = [
+            night
+            for night in parse_sleep_sessions_48(record["raw"])
+            if since - timedelta(days=1) <= night.end <= now + _4B_CLOCK_AHEAD
+        ]
+        if not nights:
+            return True
+        night = max(nights, key=lambda n: n.end)
+        if night != self._night:
+            if self._night is None or self._night.start != night.start:
+                # What has been read so far belongs to another night
+                self._night_values = {}
+            self._night = night
+            self._night_logs_due = {FETCH_SKIN_TEMPERATURE, FETCH_BREATHING_RATE, FETCH_SLEEP_HRV}
+        try:
+            for dtype in sorted(self._night_logs_due):
+                values = await self._read_night_values(client, codec, dtype, night, now)
+                if values is None:
+                    continue
+                if values:
+                    if dtype == FETCH_SKIN_TEMPERATURE:
+                        self._night_values[dtype] = round(statistics.median(values), 2)
+                    else:
+                        self._night_values[dtype] = round(statistics.fmean(values), 1)
+                else:
+                    self._night_values.pop(dtype, None)
+                    if now - night.end < _NIGHT_LOGS_LATE:
+                        # The strap may not have written this log out yet
+                        continue
+                self._night_logs_due.discard(dtype)
+        finally:
+            # The night and its figures change together at the end of a pass, never log by log,
+            # so the sensors do not pass through a half-read night
+            self.state.last_night = night
+            self.state.night_skin_temperature_c = self._night_values.get(FETCH_SKIN_TEMPERATURE)
+            self.state.night_breathing_rate = self._night_values.get(FETCH_BREATHING_RATE)
+            hrv = self._night_values.get(FETCH_SLEEP_HRV)
+            self.state.night_hrv_ms = round(hrv) if hrv is not None else None
+        return not self._night_logs_due
+
+    async def _read_night_values(
+        self, client: BleakClient, codec: ZeppChunkCodec, dtype: int, night: HelioSleepNight, now: dt.datetime
+    ) -> list[float] | None:
+        """One log's readings that fall inside the night. None if it could not be read."""
+        first, last = night.start.timestamp(), night.end.timestamp()
+        since = night.start.astimezone(now.tzinfo)
+        if dtype != FETCH_SKIN_TEMPERATURE:
+            log = await self._fetch_night_log(client, codec, dtype, since, now)
+            if log is None:
+                return None
+            parse = parse_breathing_rate_38 if dtype == FETCH_BREATHING_RATE else parse_sleep_hrv_49
+            return [float(value) for ts, value in parse(log["raw"]) if first <= ts < last]
+
+        temperatures: list[float] = []
+        for _ in range(_NIGHT_MAX_RUNS):
+            log = await self._fetch_night_log(client, codec, dtype, since, now, minutes_until=night.end)
+            if log is None:
+                return None
+            minutes = parse_skin_temperature_2e(log["raw"])
+            if not minutes:
+                break
+            run_start: dt.datetime = log["first_record_at"]
+            temperatures += [
+                t
+                for i, t in enumerate(minutes)
+                if t is not None and first <= run_start.timestamp() + 60 * i < last
+            ]
+            since = run_start + timedelta(minutes=len(minutes))
+            if since >= night.end:
+                break
+        return temperatures
+
+    async def _fetch_night_log(
+        self,
+        client: BleakClient,
+        codec: ZeppChunkCodec,
+        dtype: int,
+        since: dt.datetime,
+        now: dt.datetime,
+        *,
+        minutes_until: dt.datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Read one of the longer logs. None if it did not arrive whole; an empty log is a valid answer.
+
+        A log is sent from `since` onward, however long ago the night ended, and on a weak link the
+        strap ends a transfer without its checksum. Such a transfer is used when every byte it
+        announced arrived in order. For a log of one record a minute, `minutes_until` also accepts
+        one whose in-order start reaches that time: the night is complete even though the rest is not.
+        """
+        result = await self._fetch_4b_transaction(
+            client, codec, dtype, since, complete_timeout=_NIGHT_FETCH_TIMEOUT_S, drain_s=_NIGHT_FETCH_DRAIN_S
+        )
+        if result["declared_units"] == 0:
+            return result
+        if result["declared_units"] is not None:
+            record_size = SKIN_TEMPERATURE_RECORD_SIZE if dtype == FETCH_SKIN_TEMPERATURE else None
+            first = self._first_record_time(dtype, result, since, now, record_size)
+            if first is None:
+                return None
+            result["first_record_at"] = first
+            if result["raw"]:
+                return result
+            if len(result["partial"]) == result["declared_units"]:
+                # Every announced byte arrived in order; only the strap's checksum did not. Seen on
+                # a weak link, where the strap closes with `10 02 32` after its last packet.
+                result["raw"] = result["partial"]
+                return result
+            if minutes_until is not None:
+                needed = max(0, -int((first - minutes_until).total_seconds() // 60)) * SKIN_TEMPERATURE_RECORD_SIZE
+                if 0 < needed <= len(result["partial"]):
+                    result["raw"] = result["partial"][:needed]
+                    return result
+        _LOGGER.debug("Night log 0x%02X did not arrive whole (%s)", dtype, _describe_failed_transfer(result))
+        return None
 
     async def _fetch_latest_minute_records(
         self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime
@@ -548,7 +885,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             out["packets_hex"] = [p.hex() for p in result["packets"]]
         return out
 
-    async def _poll_extended_zepp_metrics(self, client: BleakClient, codec: ZeppChunkCodec) -> None:
+    async def _poll_extended_zepp_metrics(
+        self, client: BleakClient, codec: ZeppChunkCodec, *, night_logs: bool = True
+    ) -> None:
         """Pull Exertion (0x0022), Worn/Intensity (0x4B/0x01), Stress (0x4B/0x13), and 1s HR log (0x4B/0x4C)."""
         async with self._fetch_lock:
             now = dt_util.now()
@@ -597,13 +936,20 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     except Exception as err:
                         _LOGGER.debug("0x4C 1s HR decompress note: %s", err)
 
+            # Show the live values before the slower night logs are read
+            self.async_update_listeners()
+            await self._poll_skin_temperature(client, codec, now)
+            if night_logs:
+                await self._poll_last_night(client, codec, now)
             self.async_update_listeners()
 
     async def _setup_zepp_session(
-        self, client: BleakClient, *, full_poll: bool = True
+        self, client: BleakClient, *, full_poll: bool = True, night_logs: bool = True
     ) -> ZeppChunkCodec:
         """Authenticate over Endpoint 0x0082 (offloading B-163 scalar math) and bind notifications."""
         assert self._auth_key is not None
+        # A new link starts with nothing in flight
+        self._4b_unsettled = False
         codec = ZeppChunkCodec(mtu=23, extended_flags=True)
         auth = await self.hass.async_add_executor_job(ZeppAuthSession, self._auth_key)
         auth_done = asyncio.Event()
@@ -720,7 +1066,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 await asyncio.wait_for(got_telemetry.wait(), timeout=3.0)
             except asyncio.TimeoutError:
                 pass
-            await self._poll_extended_zepp_metrics(client, codec)
+            await self._poll_extended_zepp_metrics(client, codec, night_logs=night_logs)
         return codec
 
     def _on_hr_char(self, _: Any, hr_ba: bytearray) -> None:
@@ -922,7 +1268,11 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
                     codec: ZeppChunkCodec | None = None
                     if self._auth_key is not None:
-                        codec = await self._setup_zepp_session(client, full_poll=True)
+                        # Once a night is on show its logs wait for the periodic refresh, so that a
+                        # reconnect brings the live stream back without reading them first
+                        codec = await self._setup_zepp_session(
+                            client, full_poll=True, night_logs=self.state.last_night is None
+                        )
                         self._active_codec = codec
 
                     await client.start_notify(

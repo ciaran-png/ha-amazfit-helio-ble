@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .protocol import HelioSleepNight
 
 
 @dataclass
@@ -44,4 +48,11 @@ class HelioStrapState:
     is_charging: bool | None = None
     last_charge_pct: int | None = None
     is_asleep: bool | None = None
+
+    skin_temperature_c: float | None = None
+    # The newest night the strap has analysed, and the averages of its other logs over that night.
+    last_night: HelioSleepNight | None = None
+    night_skin_temperature_c: float | None = None
+    night_breathing_rate: float | None = None
+    night_hrv_ms: float | None = None
     supported_endpoints: int = 0
