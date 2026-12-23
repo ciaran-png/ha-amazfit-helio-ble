@@ -154,6 +154,17 @@ SENSORS: tuple[HelioSensorDescription, ...] = (
         value_fn=lambda s: s.skin_temperature_c,
     ),
     HelioSensorDescription(
+        key="blood_oxygen",
+        name="Blood Oxygen",
+        native_unit_of_measurement=PERCENTAGE,
+        icon="mdi:water-percent",
+        state_class=SensorStateClass.MEASUREMENT,
+        # Experimental: decoded from a log shared by one user. Its log is read only while enabled.
+        entity_registry_enabled_default=False,
+        requires_auth=True,
+        value_fn=lambda s: s.blood_oxygen_pct,
+    ),
+    HelioSensorDescription(
         key="sleep_score",
         name="Sleep Score",
         icon="mdi:sleep",

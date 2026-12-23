@@ -921,6 +921,35 @@ def parse_sleep_hrv_49(stream_bytes: bytes) -> list[tuple[int, int]]:
     return _parse_timed_values(stream_bytes, 6, 1, 254)
 
 
+# The blood oxygen log. Empty on FW 3.3.6.5; its layout is from a log shared from FW 3.27.0.1.
+FETCH_BLOOD_OXYGEN = 0x25
+BLOOD_OXYGEN_RECORD_SIZE = 65
+BLOOD_OXYGEN_LOG_VERSION = 2
+
+
+def parse_blood_oxygen_25(stream_bytes: bytes) -> list[tuple[int, int]]:
+    """Readings of the blood oxygen log as (epoch, percent).
+
+    One version byte, then records of `uint32 epoch, uint8 reading` padded to 65 bytes. The top
+    bit of the reading is a flag, not part of the value. A log of another version, or one that is
+    not a whole number of records, is not read at all: its layout is not known.
+    """
+    body = len(stream_bytes) - 1
+    if body < 0 or stream_bytes[0] != BLOOD_OXYGEN_LOG_VERSION or body % BLOOD_OXYGEN_RECORD_SIZE:
+        if stream_bytes:
+            _LOGGER.debug(
+                "Blood oxygen log not read: version %d, %d bytes", stream_bytes[0], len(stream_bytes)
+            )
+        return []
+    out: list[tuple[int, int]] = []
+    for off in range(1, len(stream_bytes), BLOOD_OXYGEN_RECORD_SIZE):
+        ts, reading = struct.unpack_from("<IB", stream_bytes, off)
+        percent = reading & 0x7F
+        if 50 <= percent <= 100:
+            out.append((ts, percent))
+    return out
+
+
 def _parse_timed_values(stream_bytes: bytes, size: int, low: int, high: int) -> list[tuple[int, int]]:
     """Records of `uint32 epoch, int8 UTC offset in quarter hours, uint8 value`, padded to `size`."""
     out: list[tuple[int, int]] = []

@@ -68,14 +68,23 @@ def _poll(state: HelioStrapState, minute_hex: str, hr_log: bytes, *, night_logs:
         coord._fetch_4b_bucket = bucket
         coord._poll_skin_temperature = AsyncMock()
         coord._poll_last_night = AsyncMock()
+        coord._poll_blood_oxygen = AsyncMock()
         coord.async_update_listeners = MagicMock()
         order: list[str] = []
         coord.async_update_listeners.side_effect = lambda: order.append("listeners")
         coord._poll_skin_temperature.side_effect = lambda *_: order.append("skin temperature")
         coord._poll_last_night.side_effect = lambda *_: order.append("night")
+        coord._poll_blood_oxygen.side_effect = lambda *_: order.append("blood oxygen")
         await coord._poll_extended_zepp_metrics(MagicMock(), MagicMock(), night_logs=night_logs)
         # The live values go out first, then the slower logs, then the listeners hear of those too
-        assert order == ["listeners", "skin temperature", *(["night"] if night_logs else []), "listeners"]
+        # Blood oxygen is optional and comes last, so that it cannot hold up the others
+        assert order == [
+            "listeners",
+            "skin temperature",
+            *(["night"] if night_logs else []),
+            "blood oxygen",
+            "listeners",
+        ]
         assert coord._poll_skin_temperature.await_args.args[2] == NOW
 
     asyncio.run(go())

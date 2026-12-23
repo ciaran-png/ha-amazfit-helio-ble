@@ -265,6 +265,9 @@
       "skin_temperature": {
         "name": "Skin Temperature"
       },
+      "blood_oxygen": {
+        "name": "Blood Oxygen"
+      },
       "sleep_score": {
         "name": "Sleep Score"
       },

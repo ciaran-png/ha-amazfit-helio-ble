@@ -21,6 +21,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -51,6 +52,7 @@ from .protocol import (
     ENDPOINT_SENSOR_FETCH,
     ENDPOINT_SERVICES,
     ENDPOINT_STEPS,
+    FETCH_BLOOD_OXYGEN,
     FETCH_BREATHING_RATE,
     FETCH_SKIN_TEMPERATURE,
     FETCH_SLEEP_HRV,
@@ -75,6 +77,7 @@ from .protocol import (
     parse_4b_start_header,
     parse_auth_key_hex,
     parse_battery_0029,
+    parse_blood_oxygen_25,
     parse_ble_heart_rate_measurement,
     parse_breathing_rate_38,
     parse_exertion_summary_0022,
@@ -117,6 +120,9 @@ _NIGHT_MAX_RUNS = 4
 # The newest minute of the skin temperature log counts as current only while it is this close to now.
 # Long enough to ride out two failed reads at the default three-minute poll
 _SKIN_TEMPERATURE_MAX_AGE = timedelta(minutes=10)
+# Blood oxygen readings in the one log seen were five and ten minutes apart. A reading is shown
+# for this long, and the log is read back this far.
+_BLOOD_OXYGEN_MAX_AGE = timedelta(hours=1)
 # After a transfer that went wrong the strap may still be sending. Before the next request it is
 # given this long without a reply or a packet, within this limit.
 _4B_SETTLE_QUIET_S = 1.0
@@ -222,6 +228,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._night_attempts: int = 0
         # When the newest skin temperature minute was logged, and its value
         self._skin_temperature: tuple[dt.datetime, float] | None = None
+        # When the newest blood oxygen reading was taken, and its value
+        self._blood_oxygen: tuple[dt.datetime, int] | None = None
         # The newest night read from the strap, its figure from each log read so far, and the logs
         # still to be read
         self._night: HelioSleepNight | None = None
@@ -323,6 +331,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         # Nothing is polled while the strap is away, so nothing would age this reading out
         self._skin_temperature = None
         self.state.skin_temperature_c = None
+        self._blood_oxygen = None
+        self.state.blood_oxygen_pct = None
         self.async_update_listeners()
 
     def _get_ble_device(self) -> Any:
@@ -664,6 +674,49 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             reading = self._skin_temperature = None
         self.state.skin_temperature_c = reading[1] if reading is not None else None
 
+    def _blood_oxygen_enabled(self) -> bool:
+        """True while the Blood Oxygen sensor is enabled. Its log is not read for a disabled sensor."""
+        registry = er.async_get(self.hass)
+        entity_id = registry.async_get_entity_id("sensor", DOMAIN, f"{self.address}_blood_oxygen")
+        entry = registry.async_get(entity_id) if entity_id is not None else None
+        return entry is not None and entry.disabled_by is None
+
+    async def _poll_blood_oxygen(
+        self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime
+    ) -> None:
+        """Read the newest reading of the blood oxygen log, for an enabled sensor only.
+
+        A strap that is taking no blood oxygen readings has an empty log. The newest reading stays
+        on show until it is too old to pass for a current one.
+        """
+        if not self._blood_oxygen_enabled():
+            self._blood_oxygen = None
+            self.state.blood_oxygen_pct = None
+            return
+        since = now - _BLOOD_OXYGEN_MAX_AGE
+        result = await self._fetch_4b_transaction(client, codec, FETCH_BLOOD_OXYGEN, since)
+        raw = result["raw"]
+        if not raw and result["declared_units"] and len(result["partial"]) == result["declared_units"]:
+            # Every announced byte arrived in order; only the strap's checksum did not
+            raw = result["partial"]
+        if raw:
+            if self._first_record_time(FETCH_BLOOD_OXYGEN, result, since, now) is not None:
+                readings = [
+                    (dt_util.utc_from_timestamp(ts), percent)
+                    for ts, percent in parse_blood_oxygen_25(raw)
+                    if since.timestamp() - _4B_REPLY_EARLY.total_seconds()
+                    <= ts
+                    <= now.timestamp() + _4B_CLOCK_AHEAD.total_seconds()
+                ]
+                if readings:
+                    self._blood_oxygen = max(readings, key=lambda reading: reading[0])
+        elif result["declared_units"] != 0:
+            _LOGGER.debug("Blood oxygen log read failed (%s)", _describe_failed_transfer(result))
+        reading = self._blood_oxygen
+        if reading is not None and abs(now - reading[0]) > _BLOOD_OXYGEN_MAX_AGE:
+            reading = self._blood_oxygen = None
+        self.state.blood_oxygen_pct = reading[1] if reading is not None else None
+
     async def _poll_last_night(self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime) -> None:
         """Look for the newest night now and then, and read what is still missing of it.
 
@@ -941,6 +994,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             await self._poll_skin_temperature(client, codec, now)
             if night_logs:
                 await self._poll_last_night(client, codec, now)
+            # Last, so that a failed read of this optional log cannot hold up the others
+            await self._poll_blood_oxygen(client, codec, now)
             self.async_update_listeners()
 
     async def _setup_zepp_session(

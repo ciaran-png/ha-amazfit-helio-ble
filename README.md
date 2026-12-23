@@ -25,7 +25,7 @@
 
 ## Highlights
 
-- **33 local entities (31 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI and `0x2A37` RR-interval HRV (`RMSSD ms`).
+- **34 local entities (31 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI, `0x2A37` RR-interval HRV (`RMSSD ms`) and an experimental Blood Oxygen sensor.
 - **Your night, from the strap itself:** sleep score, light, deep, REM and awake minutes, when you fell asleep and woke up, and skin temperature, breathing rate and HRV over the night.
 - **Two flexible operating modes:**
   1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 33 entities, sleep/wake events, and silent wrist haptics.
@@ -116,7 +116,7 @@ Notes:
 
 ---
 
-## Entities (33 Total)
+## Entities (34 Total)
 
 | Entity | Type | Unit / Class | Mode | Description |
 |---|---|---|---|---|
@@ -135,6 +135,7 @@ Notes:
 | `Active Calories` | `sensor` | `kcal` | `auth_key` | 32-bit daily active kilocalories (`0x0016`) |
 | `Movement Intensity` | `sensor` | `0–255` | `auth_key` | Per-minute wrist accelerometer movement index (`0x004B` / `0x01`) |
 | `Skin Temperature` | `sensor` | `°C` (`temperature`) | `auth_key` | Newest minute of the strap's skin temperature log (`0x004B` / `0x2E`); unknown while the strap is off the wrist. Skin on the wrist runs several degrees below body temperature |
+| `Blood Oxygen` | `sensor` | `%` | `auth_key` | **Experimental, disabled by default.** Newest reading of the strap's blood oxygen log (`0x004B` / `0x25`), shown for up to an hour. See [About blood oxygen](#about-blood-oxygen-experimental) |
 | `Sleep Score` | `sensor` | `1–100` | `auth_key` | The strap's own score for the last night (`0x004B` / `0x48`) |
 | `Sleep Duration` | `sensor` | `min` (`duration`) | `auth_key` | Light, deep and REM sleep of the last night added up; the `stages` attribute lists every stage with its start and end |
 | `Light Sleep`, `Deep Sleep`, `REM Sleep`, `Awake During Sleep` | `sensor` ×4 | `min` (`duration`) | `auth_key` | Minutes per stage in the last night, as the strap analysed it |
@@ -156,9 +157,17 @@ Notes:
 
 - They show the newest night the strap has on file. The strap files a night some time after you wake up (a minute later on one morning, three hours later on another), and the integration looks for it every half hour. After a day without a main sleep the night before stays on show, so check `Woke Up` for the date. Daytime naps are not shown.
 - After a restart of Home Assistant they are unknown until the strap is next read, and a night that ended more than about three days earlier is not picked up again.
-- **Checked on one strap** (`FW 3.3.6.5`): on two nights the minutes of each stage add up to the strap's own totals, and 161 of the 167 minutes it marks awake are also awake in its minute-by-minute log. The numbers have not been compared side by side with the Zepp app.
-- **Blood oxygen (SpO2) is not included.** The strap does keep a blood-oxygen log for the night, but on the strap this was developed on all 44 entries over three weeks were identical, so there was no real reading to show. If yours differs, please open an issue.
+- **Checked on one strap** (`FW 3.3.6.5`): on two nights the minutes of each stage add up to the strap's own totals, and 161 of the 167 minutes it marks awake are also awake in its minute-by-minute log.
+- **Reported from a second strap** (`FW 3.27.0.1`, in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1)): the sleep score, deep sleep, overnight HRV and breathing rate match the Zepp app closely. The author has not compared the numbers side by side with the Zepp app.
 - These are wellness figures, not medical ones.
+
+### About blood oxygen (experimental)
+
+- **Off by default.** Open the strap's device page, find `Blood Oxygen` among the disabled entities and enable it. While it is disabled its log is not read, so nothing changes for a strap that does not use it.
+- It shows the strap's newest reading for up to an hour, and is unknown after that. A strap that is not taking blood oxygen readings has an empty log, and the sensor stays unknown.
+- **Not yet run against real readings by the author.** On the strap this was developed on (`FW 3.3.6.5`) the log is empty. The layout comes from a log shared from a strap with `FW 3.27.0.1` in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1), where the readings shared were five and ten minutes apart. If you enable it, a note there on whether it matches the Zepp app is welcome.
+- The strap keeps a second blood oxygen log for the night (`0x26`). On the development strap all 44 entries over three weeks were identical, so it is not used.
+- A wellness figure, not a medical one.
 
 ## Away from Home Assistant
 

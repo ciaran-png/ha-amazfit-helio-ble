@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.1, 2026-12-23
+
+- **Blood Oxygen sensor, experimental and off by default.** It shows the newest reading in the strap's blood oxygen log for up to an hour. The layout comes from a log shared from a strap with firmware 3.27.0.1 in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1); on the strap this was developed on that log is empty, so the sensor has not been run against real readings here. Enable it on the strap's device page. While it is disabled its log is not read and nothing else changes.
+- The same report says the sleep score, deep sleep, overnight HRV and breathing rate match the Zepp app closely on firmware 3.27.0.1. The README now says so.
+
 ## 0.3.0, 2026-12-23
 
 - **Your night, from the strap itself.** New sensors for the last night: Sleep Score, Sleep Duration, Light, Deep and REM Sleep, Awake During Sleep, Fell Asleep, Woke Up, Sleep Skin Temperature, Sleep Breathing Rate and Sleep HRV. The Sleep Duration sensor lists every stage with its start and end in its `stages` attribute. They read the strap's own records without moving the strap's sync position.
