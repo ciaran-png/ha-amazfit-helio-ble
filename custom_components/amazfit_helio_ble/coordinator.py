@@ -86,6 +86,9 @@ _GATT_WRITE_TIMEOUT_S = 10.0
 _STALL_FLOOR_S = 300.0
 # The per-minute log is read in contiguous runs; follow at most this many runs to reach the newest minute.
 _MINUTE_LOG_MAX_RUNS = 4
+# The 1 s heart rate log is read 15 minutes back. Its newest sample is the current heart rate only
+# while it is this close to now; an older one is the last reading before the strap stopped measuring.
+_HR_LOG_MAX_AGE_S = 180.0
 
 
 def _build_4b_ts(when: dt.datetime) -> bytes:
@@ -583,8 +586,14 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 if raw_4c:
                     try:
                         hr_1s = parse_zlib_1s_hr_4c(raw_4c)
-                        if hr_1s:
-                            self.state.heart_rate_bpm = hr_1s[-1][1]
+                        # A strap that is off the wrist has no current heart rate, whatever the log still holds
+                        if hr_1s and self.state.worn_on_wrist is not False:
+                            sample_ts, sample_bpm = hr_1s[-1]
+                            age_s = now.timestamp() - sample_ts
+                            if abs(age_s) <= _HR_LOG_MAX_AGE_S:
+                                self.state.heart_rate_bpm = sample_bpm
+                            else:
+                                _LOGGER.debug("Newest 0x4C 1s HR sample is %.0f s old; not used", age_s)
                     except Exception as err:
                         _LOGGER.debug("0x4C 1s HR decompress note: %s", err)
 

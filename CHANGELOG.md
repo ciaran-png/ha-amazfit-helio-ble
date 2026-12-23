@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- With the Continuous 1 Hz Stream off, the Heart Rate sensor no longer shows an old reading after the strap comes off or goes on the charger. The strap's 1-second heart rate log is now used only if the strap is not known to be off the wrist and the newest reading in it is no more than about 3 minutes old. Before, the last reading taken on the wrist could stay on screen for up to about 15 minutes. The 3-minute check relies on the strap's clock agreeing with Home Assistant's and has not yet been checked on a strap.
+
 ## 0.2.3, 2026-12-17
 
 Changed after review in the HACS store submission.
