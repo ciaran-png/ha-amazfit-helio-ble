@@ -43,8 +43,6 @@
 1. Open **HACS** and search for **Amazfit Helio Strap**, or click the button above. Open it, then click **Download**.
 2. Restart Home Assistant. Your Helio Strap will appear automatically under **Settings → Devices & services → Discovered** (or click **Add Integration → Amazfit Helio Strap**).
 
-Once the integration is in the HACS default list, the search finds it. Until then, add it as a custom repository first: open **HACS → ⋮ (top right) → Custom repositories**, paste `https://github.com/ciaran-png/ha-amazfit-helio-ble` with type **Integration**, click **Add**, then search for it as in step 1.
-
 ### Option 2: Manual Copy
 
 Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/custom_components/` directory and restart Home Assistant.
@@ -66,9 +64,8 @@ To add or change the key later, open the integration, then the three-dot menu on
 **About the Zepp sign-in.** This is the only time the integration talks to the internet, and only if you pick it.
 - Only the strap key is kept. The email, password and account tokens are used once, sent only to Zepp's own servers, and never saved, logged or shown in diagnostics.
 - It works for Zepp accounts with an email and password. If you sign in to Zepp with Google or Apple, add a password to your account in the Zepp app, or paste the key instead.
-- It copies what the Zepp app does to sign in. Zepp has changed this before, and may again; if sign-in stops working, the paste option always works. The Zepp app on your phone may ask you to sign in again afterwards.
-- Zepp's terms do not mention this use. A one-time sign-in by the owner of the strap is a grey area, and the risk is to the account, not the strap. If that bothers you, paste the key instead.
-- The sign-in steps follow the protocol documented by [`huami-token`](https://codeberg.org/argrento/huami-token) (MIT, Kirill Snezhko), written again here for Home Assistant.
+- It uses the sign-in steps documented by [`huami-token`](https://codeberg.org/argrento/huami-token) (MIT, Kirill Snezhko), written again here for Home Assistant. If sign-in stops working, paste the key instead. After a sign-in from Home Assistant, the Zepp app on your phone may ask you to sign in again.
+- This is not an official Zepp interface. Use it at your own discretion. If you prefer not to use it, paste the key instead.
 
 ---
 
@@ -237,4 +234,4 @@ Released under the [MIT License](LICENSE). Copyright (c) 2026 Ciarán Trevino ([
 
 Prior open-source research into the Huami / Zepp OS BLE ecosystem by the [Gadgetbridge](https://gadgetbridge.org/) and [`huami-token`](https://codeberg.org/argrento/huami-token) contributors is gratefully acknowledged.
 
-> **Independent Interoperability Project.** This software is an independent Python implementation developed from BLE traffic captured on the author's own device and publicly documented protocol behaviour solely for local smart-home interoperability (17 U.S.C. § 1201(f)). It contains zero vendor firmware, zero proprietary SDK code, and zero personal identifiers. *Amazfit*, *Helio*, *Zepp*, and *Zepp OS* are trademarks of Zepp Health Corporation / Anhui Huami Information Technology Co., Ltd., which is neither affiliated with nor endorses this project.
+*Amazfit*, *Helio*, *Zepp* and *Zepp OS* are trademarks of their owners. This project is not affiliated with or endorsed by Zepp Health or Amazfit. The names are used only to identify the hardware it works with.
