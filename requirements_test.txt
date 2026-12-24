@@ -2,6 +2,8 @@
 homeassistant==2026.12.2
 pytest==9.2.0
 pytest-asyncio==1.5.0
+# Home Assistant's own test helpers, for the tests that read back what its recorder kept
+pytest-homeassistant==2026.12.2
 Pillow==13.0.0
 SQLAlchemy==2.1.9
 aiohasupervisor==0.11.0

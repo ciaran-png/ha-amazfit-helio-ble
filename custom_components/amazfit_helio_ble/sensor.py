@@ -1,7 +1,7 @@
 """Sensors for Amazfit Helio Strap BLE."""
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -13,6 +13,7 @@ from homeassistant.components.sensor import (
 )
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
+    STATE_UNKNOWN,
     EntityCategory,
     PERCENTAGE,
     SIGNAL_STRENGTH_DECIBELS_MILLIWATT,
@@ -21,8 +22,10 @@ from homeassistant.const import (
     UnitOfTime,
 )
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity import FLOAT_PRECISION
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 
+from .backfill import SENSOR_KEYS, PastValue
 from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
 from .entity import HelioBleEntity
@@ -320,6 +323,9 @@ async def async_setup_entry(
     async_add_entities(entities)
 
 
+_NOW: Any = object()
+
+
 class HelioBleSensor(HelioBleEntity, SensorEntity):
     """Representation of an Amazfit Helio Strap telemetry sensor."""
 
@@ -330,12 +336,51 @@ class HelioBleSensor(HelioBleEntity, SensorEntity):
     def __init__(self, coordinator: HelioBleCoordinator, desc: HelioSensorDescription) -> None:
         super().__init__(coordinator, desc.key)
         self.entity_description = desc
+        # In place of a past value: the sensor shows what the strap says now
+        self._past: Any = _NOW
+
+    async def async_added_to_hass(self) -> None:
+        """Have the history of the sensor filled from the strap's logs."""
+        await super().async_added_to_hass()
+        fill = self.coordinator.fill
+        key = self.entity_description.key
+        if fill is not None and key in SENSOR_KEYS:
+            self.async_on_remove(fill.async_add_sink(key, self))
 
     @property
     def native_value(self) -> Any:
+        if self._past is not _NOW:
+            return self._past
         return self.entity_description.value_fn(self.coordinator.state)
 
     @property
     def extra_state_attributes(self) -> dict[str, Any] | None:
         attrs_fn = self.entity_description.attrs_fn
         return attrs_fn(self.coordinator.state) if attrs_fn is not None else None
+
+    def past_state(self, value: PastValue) -> str | None:
+        """Return the state the sensor would have with a value from the past.
+
+        Home Assistant works it out as it does for the value of now, in the unit the sensor is
+        set to, so that a past state reads like the ones next to it.
+        """
+        self._past = value
+        try:
+            state = self.state
+        except ValueError:
+            # Not a value this sensor can have, as a label it does not list
+            return None
+        finally:
+            self._past = _NOW
+        if state is None:
+            return STATE_UNKNOWN
+        if isinstance(state, float):
+            return f"{state:.{FLOAT_PRECISION}}"
+        return str(state)
+
+    def past_attributes(self, attributes: Mapping[str, Any]) -> Mapping[str, Any]:
+        """Return the attributes of now without those that only describe now."""
+        of_now = self.extra_state_attributes
+        if not of_now:
+            return attributes
+        return {key: value for key, value in attributes.items() if key not in of_now}

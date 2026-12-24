@@ -25,6 +25,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
+from .backfill import MINUTES, SKIN_TEMPERATURE, STRESS, LogFill
 from .const import (
     CONF_AUTH_KEY,
     CONF_CONTINUOUS_HR,
@@ -131,6 +132,12 @@ _4B_SETTLE_MAX_S = 6.0
 # the top of that minute). Its clock may run a little ahead of this one.
 _4B_REPLY_EARLY = timedelta(minutes=1)
 _4B_CLOCK_AHEAD = timedelta(minutes=5)
+# Filling the history: a log is read on from where the history ends when that is further back than
+# the usual read of that log reaches, this many runs a poll at most. Otherwise the usual read is used.
+_FILL_MAX_RUNS = 6
+_FILL_MINUTES_REACH_S = 28 * 60.0
+_FILL_SKIN_TEMPERATURE_REACH_S = 9 * 60.0
+_FILL_STRESS_REACH_S = 30 * 60.0
 
 
 def _in_order_payload(packets: list[bytes]) -> bytes:
@@ -221,6 +228,14 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._4b_packets: list[bytes] = []
         # Set after a transfer that went wrong: a late reply to it must not answer the next request
         self._4b_unsettled: bool = False
+
+        # What the strap logged while Home Assistant had no values of its own goes into the history
+        # of the entities: see backfill.py. The logs need the session an auth_key opens.
+        self.fill: LogFill | None = LogFill(hass, entry) if self._auth_key is not None else None
+        # The runs of the per-minute and the skin temperature log the last poll read, each with the
+        # time of its first record
+        self._minutes_read: list[tuple[float, list[HelioMinuteSample]]] = []
+        self._skin_read: list[tuple[float, list[float | None]]] = []
 
         self._rr_window: deque[tuple[float, float]] = deque()
         self._last_sleep_push_mono: float = float("-inf")
@@ -650,6 +665,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         A read now and then fails. The last reading then stays on show until it is too old to pass
         for the current one.
         """
+        self._skin_read = []
         if self.state.worn_on_wrist is not True:
             self._skin_temperature = None
             self.state.skin_temperature_c = None
@@ -662,6 +678,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         elif result["declared_units"] != 0:
             _LOGGER.debug("Skin temperature log read failed (%s)", _describe_failed_transfer(result))
         if first is not None:
+            self._skin_read = [(first.timestamp(), parse_skin_temperature_2e(result["raw"]))]
             readings = [
                 (first + timedelta(minutes=i), t)
                 for i, t in enumerate(parse_skin_temperature_2e(result["raw"]))
@@ -870,6 +887,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         """
         since = now - timedelta(minutes=30)
         newest: list[HelioMinuteSample] = []
+        self._minutes_read = []
         for _ in range(_MINUTE_LOG_MAX_RUNS):
             result = await self._fetch_4b_transaction(client, codec, 0x01, since)
             if result["declared_units"] == 0:
@@ -885,6 +903,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             if header is None:
                 return run
             newest = run
+            self._minutes_read.append((header[1].timestamp(), run))
             run_end = header[1] + timedelta(minutes=len(run))
             if run_end >= now - timedelta(minutes=2):
                 return newest
@@ -895,6 +914,92 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             since = run_end
         _LOGGER.debug("Minute log did not reach the present in %d runs; keeping the current state", _MINUTE_LOG_MAX_RUNS)
         return []
+
+    async def _fetch_log_runs(
+        self,
+        client: BleakClient,
+        codec: ZeppChunkCodec,
+        dtype: int,
+        after_s: float,
+        now: dt.datetime,
+        record_size: int,
+    ) -> list[tuple[float, bytes]]:
+        """Read a log of one record a minute from after a time on, run by run, as far as it comes.
+
+        One reply is one unbroken run of records. A long one can end without its checksum, on a weak
+        link or because it takes longer than a read may: the records that arrived in order are
+        used, and the next poll reads on from there. Each run comes with the time of its first record.
+        """
+        runs: list[tuple[float, bytes]] = []
+        since = dt.datetime.fromtimestamp(after_s + 60.0, tz=now.tzinfo)
+        for _ in range(_FILL_MAX_RUNS):
+            if since >= now - timedelta(minutes=2):
+                break
+            result = await self._fetch_4b_transaction(
+                client, codec, dtype, since, complete_timeout=_NIGHT_FETCH_TIMEOUT_S, drain_s=_NIGHT_FETCH_DRAIN_S
+            )
+            if not result["declared_units"]:
+                break
+            # The per-minute log announces its run in records, the other logs in bytes
+            first = self._first_record_time(dtype, result, since, now, None if dtype == 0x01 else record_size)
+            if first is None:
+                break
+            raw = result["raw"] or result["partial"]
+            raw = raw[: len(raw) // record_size * record_size]
+            _LOGGER.debug(
+                "History: log 0x%02X from %s: %d of %s announced, %d records %s",
+                dtype,
+                first,
+                len(raw),
+                result["declared_units"],
+                len(raw) // record_size,
+                "whole" if result["raw"] else f"in order ({result['error']})",
+            )
+            if not raw:
+                break
+            runs.append((first.timestamp(), raw))
+            if not result["raw"]:
+                break
+            since = first + timedelta(minutes=len(raw) // record_size)
+        return runs
+
+    async def _fill_history(self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime) -> None:
+        """Write what the strap logged into the history, for the time Home Assistant has no values of its own.
+
+        Where the history ends within reach of the usual reads of this poll, their records are
+        used. Further back, after the strap was away or Home Assistant was off, the log is read on
+        from where the history ends.
+        """
+        fill = getattr(self, "fill", None)
+        now_s = now.timestamp()
+        if fill is None or not await fill.async_ready(now_s):
+            return
+        minutes = list(getattr(self, "_minutes_read", []))
+        if now_s - fill.until(MINUTES, now_s) > _FILL_MINUTES_REACH_S:
+            runs = await self._fetch_log_runs(client, codec, 0x01, fill.until(MINUTES, now_s), now, 8)
+            minutes = [(first, parse_minute_records_01(raw)) for first, raw in runs]
+        fill.add_minutes(minutes, now_s)
+
+        skin = list(getattr(self, "_skin_read", []))
+        if now_s - fill.until(SKIN_TEMPERATURE, now_s) > _FILL_SKIN_TEMPERATURE_REACH_S:
+            runs = await self._fetch_log_runs(
+                client,
+                codec,
+                FETCH_SKIN_TEMPERATURE,
+                fill.until(SKIN_TEMPERATURE, now_s),
+                now,
+                SKIN_TEMPERATURE_RECORD_SIZE,
+            )
+            skin = [(first, parse_skin_temperature_2e(raw)) for first, raw in runs]
+        fill.add_skin_temperature(skin, now_s)
+
+        if now_s - fill.until(STRESS, now_s) > _FILL_STRESS_REACH_S:
+            runs = await self._fetch_log_runs(client, codec, 0x13, fill.until(STRESS, now_s), now, 1)
+            fill.add_stress([(first, list(raw)) for first, raw in runs], now_s)
+        else:
+            # The sensor showed the newest score at every poll in between
+            fill.caught_up(STRESS, now_s)
+        fill.async_flush(now_s)
 
     async def async_dump_sensor_log(
         self, dtype: int, since: dt.datetime, timeout_s: float = 180.0
@@ -997,6 +1102,10 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             # Last, so that a failed read of this optional log cannot hold up the others
             await self._poll_blood_oxygen(client, codec, now)
             self.async_update_listeners()
+            try:
+                await self._fill_history(client, codec, now)
+            except (BleakError, OSError, RuntimeError, TimeoutError) as err:
+                _LOGGER.debug("Filling the history stopped: %s", err or type(err).__name__)
 
     async def _setup_zepp_session(
         self, client: BleakClient, *, full_poll: bool = True, night_logs: bool = True
@@ -1130,6 +1239,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             sample = parse_ble_heart_rate_measurement(bytes(hr_ba))
             if sample.bpm is not None:
                 self.state.heart_rate_bpm = sample.bpm
+                # The minute's average in the strap's log need not be written into the history
+                if (fill := getattr(self, "fill", None)) is not None:
+                    fill.note_live(time.time())
             if sample.sensor_contact is not None:
                 self.state.worn_on_wrist = sample.sensor_contact
             if sample.rr_intervals_ms:

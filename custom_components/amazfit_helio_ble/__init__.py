@@ -17,9 +17,11 @@ from homeassistant.core import (
 )
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 from homeassistant.util import dt as dt_util
 
+from .backfill import STORE_VERSION, store_key
 from .const import DOMAIN
 from .coordinator import HelioBleCoordinator
 from .frontend import async_register_card, async_unregister_card
@@ -150,5 +152,6 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """The last strap removed takes its dashboard resource with it."""
+    """The last strap removed takes its dashboard resource with it, and each what was kept of it."""
     await async_unregister_card(hass, entry.entry_id)
+    await Store[dict](hass, STORE_VERSION, store_key(entry.entry_id)).async_remove()

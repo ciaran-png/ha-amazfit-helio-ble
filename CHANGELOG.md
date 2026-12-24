@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.4.0, 2026-12-24
+
+- **The time away is filled in.** The strap logs a record a minute wherever it is. With an `auth_key`, the minutes Home Assistant missed, because the strap was out of range or Home Assistant was off, are now read from the strap's logs over the next polls and written into the history at the time the strap logged them: Heart Rate (the average of each minute), Activity State, Movement Intensity, Worn on Wrist, Asleep, Skin Temperature and Stress Score. Up to two days back. Until now the graphs kept a gap.
+- The values go into the history only, not through the entity's state: no automation runs on a reading that is hours old.
+- Every full hour that has passed gets its long-term statistics (mean, minimum, maximum) from that hour's minutes, for Heart Rate, Skin Temperature, Stress Score and Movement Intensity. An hour in which the Continuous 1 Hz Stream supplied the heart rate keeps Home Assistant's own figures.
+- Nothing to set up. The first poll after this update reads back up to two days. Entities the recorder leaves out are left out.
+- Steps, Distance and Active Calories are not filled in: their current values come back as before.
+- Statistics are added the way Home Assistant offers for it. For a past state it offers none, so those are handed to the recorder directly; if a release changes how the recorder takes them, one error is logged and everything else carries on.
+- Run on a Helio Strap (A2445, FW 3.3.6.5) through an ESPHome Bluetooth proxy: two days of logs were in the history after six polls, and a restart read nothing twice. The tests read back what Home Assistant's recorder kept.
+- Protocol notes: the reply to a read of the per-minute log announces records, the other logs announce bytes.
+
 ## 0.3.1, 2026-12-23
 
 - **Blood Oxygen sensor, experimental and off by default.** It shows the newest reading in the strap's blood oxygen log for up to an hour. The layout comes from a log shared from a strap with firmware 3.27.0.1 in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1); on the strap this was developed on that log is empty, so the sensor has not been run against real readings here. Enable it on the strap's device page. While it is disabled its log is not read and nothing else changes.

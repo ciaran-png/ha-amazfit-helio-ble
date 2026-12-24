@@ -115,7 +115,7 @@ Sending `03` on `Endpoint 0x0000` returns `28` endpoints on the Helio Strap (`A2
 ### 6.6 `Endpoint 0x004B` + `00000005` — Non-Destructive Sensor Ring-Buffer Fetcher (`Plaintext`)
 - **Transaction:**
   1. Write `01 <dtype_u8> <year_u16_le> <month> <day> <hour> <min> <sec> <tz_quarters_i8> 01` to `EP 0x004B`.
-  2. Strap replies `10 01 01 <count_or_len_u32_le> <start_timestamp...>` on `EP 0x004B`.
+  2. Strap replies `10 01 01 <count_or_len_u32_le> <start_timestamp...>` on `EP 0x004B`. The count is in records for the per-minute log (`dtype 0x01`: a run announced as 674 came as 660 and then 14 eight-byte records) and in bytes for the skin temperature and stress logs (`0x2E`, `0x13`), as seen on FW 3.3.6.5.
   3. If `count_or_len > 0`, write `02` to `EP 0x004B`; strap streams data packets on GATT `00000005` (each prefixed with a 1-byte sequence counter) and concludes with `10 02 01 <crc32_u32_le>` on `EP 0x004B`.
   4. **Critical non-destructive close:** Write **`03 00`** (NOT `03 01`) to `EP 0x004B` so the strap's internal sync cursor is preserved.
   - **A transfer can end without its checksum.** On a weak link (around `-89 dBm` at the receiver, against `-65 dBm` when all was well) the strap closes step 3 with `10 02 32 00 00 00 00` in place of the checksum, or sends no closing reply at all. It was seen part-way through a `24 kB` log (88 of about 100 packets had arrived) and after all ten packets of a `2.4 kB` one, and a user with `FW 3.27.0.1` reports it after 120 packets of a `24 kB` one. What `0x32` stands for is not known. Close with `03 00` as usual and read again later. A fetch runs from the requested time onward, so the further back it starts, the longer the transfer.
