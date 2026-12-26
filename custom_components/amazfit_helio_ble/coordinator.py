@@ -138,6 +138,8 @@ _FILL_MAX_RUNS = 6
 _FILL_MINUTES_REACH_S = 28 * 60.0
 _FILL_SKIN_TEMPERATURE_REACH_S = 9 * 60.0
 _FILL_STRESS_REACH_S = 30 * 60.0
+# After a live link drops, how long no adapter may hear the strap before it counts as out of range.
+_AWAY_AFTER_DROP_S = 30.0
 
 
 def _in_order_payload(packets: list[bytes]) -> bytes:
@@ -339,8 +341,15 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     def _async_on_unavailable(
         self, service_info: bluetooth.BluetoothServiceInfoBleak
     ) -> None:
+        # Home Assistant says this once. While the strap is connected it is in range, whether or not it
+        # advertises; if the link then drops and stays down, _run_continuous_stream notices.
         if self._active_client is not None and self._active_client.is_connected:
             return
+        self._mark_out_of_range()
+
+    @callback
+    def _mark_out_of_range(self) -> None:
+        """Show that the strap is gone, and no live reading from before it left."""
         self.state.in_range = False
         self.state.heart_rate_bpm = None
         # Nothing is polled while the strap is away, so nothing would age this reading out
@@ -1287,6 +1296,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
         ble_device = self._get_ble_device()
         if ble_device is None:
+            if self.state.in_range:
+                # Reported as unavailable while a live link was up, so nothing was marked then
+                self._mark_out_of_range()
             return self.state
 
         async with self._lock:
@@ -1403,12 +1415,19 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     async def _run_continuous_stream(self) -> None:
         """Maintain continuous 1 Hz heart-rate, realtime steps, and instant sleep-onset push session."""
         backoff_s = 5.0
+        unheard_since: float | None = None
         while self.state.continuous_hr_enabled and not self._stopping:
             ble_device = self._get_ble_device()
             if ble_device is None:
+                now_m = time.monotonic()
+                if unheard_since is None:
+                    unheard_since = now_m
+                if self.state.in_range and now_m - unheard_since >= _AWAY_AFTER_DROP_S:
+                    self._mark_out_of_range()
                 await asyncio.sleep(backoff_s)
                 backoff_s = min(60.0, backoff_s * 2.0)
                 continue
+            unheard_since = None
 
             client: BleakClient | None = None
             disconnected = asyncio.Event()
