@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+Covered by the tests, not run on a strap.
+
+- **Fixed: a strap that left while the Continuous 1 Hz Stream was on could stay in range.** Home Assistant reports a strap it no longer hears once. If that came while the strap was connected, and the link dropped later, `In Bluetooth Range` stayed on and `Heart Rate` kept its last reading. Both now change about half a minute after the link is lost, unless the strap is heard again.
+- **Fixed: a key changed with Reconfigure could load the strap twice** and put a warning about an update listener in the log. It is loaded once.
+- README: the Marketplace steps for Home Assistant 2026.11 and later, and the two options.
+
 ## 0.4.0, 2026-12-24
 
 - **The time away is filled in.** The strap logs a record a minute wherever it is. With an `auth_key`, the minutes Home Assistant missed, because the strap was out of range or Home Assistant was off, are now read from the strap's logs over the next polls and written into the history at the time the strap logged them: Heart Rate (the average of each minute), Activity State, Movement Intensity, Worn on Wrist, Asleep, Skin Temperature and Stress Score. Up to two days back. Until now the graphs kept a gap.

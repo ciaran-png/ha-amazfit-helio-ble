@@ -28,7 +28,7 @@
 - **34 local entities (31 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI, `0x2A37` RR-interval HRV (`RMSSD ms`) and an experimental Blood Oxygen sensor.
 - **Your night, from the strap itself:** sleep score, light, deep, REM and awake minutes, when you fell asleep and woke up, and skin temperature, breathing rate and HRV over the night.
 - **Two flexible operating modes:**
-  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 33 entities, sleep/wake events, and silent wrist haptics.
+  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 34 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and choose **Heart rate and battery only** at setup — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
 - **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(note: while continuous streaming is ON, Home Assistant holds the primary `0xFEE0` GATT link, so the Zepp phone app cannot sync until you flip the stream switch OFF)*.
 - **Keeps recording away from home, and the gap is filled in:** The strap writes one record per minute to its own memory with nothing connected. Back in range, with an `auth_key`, its counters catch up and the minutes Home Assistant missed are written into its history. See [Away from Home Assistant](#away-from-home-assistant).
@@ -37,12 +37,21 @@
 
 ## Installation
 
-### Option 1: HACS (Recommended)
+### Option 1: Marketplace or HACS (Recommended)
 
 [![Open your Home Assistant instance and open a repository inside the Home Assistant Community Store.](https://my.home-assistant.io/badges/hacs_repository.svg)](https://my.home-assistant.io/redirect/hacs_repository/?owner=ciaran-png&repository=ha-amazfit-helio-ble&category=integration)
 
+From Home Assistant 2026.11 on, the **Marketplace** replaces HACS:
+
+1. Go to **Settings → Marketplace** and search for **Amazfit Helio Strap**, or click the button above. Open it and choose **Install**.
+2. If Home Assistant asks for a restart, restart it.
+
+On earlier versions, with HACS:
+
 1. Open **HACS** and search for **Amazfit Helio Strap**, or click the button above. Open it, then click **Download**.
-2. Restart Home Assistant. Your Helio Strap will appear automatically under **Settings → Devices & services → Discovered** (or click **Add Integration → Amazfit Helio Strap**).
+2. Restart Home Assistant.
+
+Your Helio Strap will then appear automatically under **Settings → Devices & services → Discovered** (or click **Add Integration → Amazfit Helio Strap**).
 
 ### Option 2: Manual Copy
 
@@ -61,6 +70,8 @@ Copy `custom_components/amazfit_helio_ble` into your Home Assistant `/config/cus
 4. Last, Home Assistant offers to put the strap's card on a dashboard. Pick one, or **Not now**. The done screen says where the card went. Only dashboards you have edited yourself are offered, so a dashboard Home Assistant builds for you is never replaced. The card is added at the end of that dashboard's first view that can hold cards, and nothing else on the dashboard is changed.
 
 To add or change the key later, open the integration, then the three-dot menu on the row with the gear, and choose **Reconfigure**. If the strap stops accepting its key (for example after pairing it again in the Zepp app), Home Assistant asks you to fix it with the same three choices. Nothing needs to be removed and added again.
+
+**Options** (the gear on the same row): **Live heart rate every second** does the same as the `Continuous 1 Hz Stream` switch, and **Check in every** sets how often everything else is read from the strap, from 30 to 3600 seconds (180 by default).
 
 **About the Zepp sign-in.** This is the only time the integration talks to the internet, and only if you pick it.
 - Only the strap key is kept. The email, password and account tokens are used once, sent only to Zepp's own servers, and never saved, logged or shown in diagnostics.
