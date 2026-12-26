@@ -27,6 +27,7 @@ from homeassistant.config_entries import (
     ConfigFlow,
     ConfigFlowResult,
     OptionsFlow,
+    OptionsFlowWithReload,
 )
 from homeassistant.const import CONF_ADDRESS, CONF_PASSWORD, CONF_USERNAME
 from homeassistant.core import callback
@@ -576,7 +577,7 @@ for _code in ZEPP_FAILURES:
     setattr(AmazfitHelioBleConfigFlow, f"async_step_zepp_failed_{_code}", _make_zepp_failed_step(_code))
 
 
-class AmazfitHelioBleOptionsFlow(OptionsFlow):
+class AmazfitHelioBleOptionsFlow(OptionsFlowWithReload):
     """Live heart rate and how often to check in. The key is changed with Reconfigure."""
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:

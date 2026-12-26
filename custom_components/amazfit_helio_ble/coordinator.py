@@ -222,7 +222,6 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._active_client: BleakClient | None = None
         self._active_codec: ZeppChunkCodec | None = None
         self._stopping: bool = False
-        self._internal_options_save: bool = False
 
         self._4b_expected_cmd: int | None = None
         self._4b_event = asyncio.Event()
@@ -268,12 +267,6 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     @property
     def has_auth_key(self) -> bool:
         return self._auth_key is not None
-
-    def consume_internal_options_save(self) -> bool:
-        if self._internal_options_save:
-            self._internal_options_save = False
-            return True
-        return False
 
     async def async_start(self) -> None:
         """Register passive BLE callbacks and start stream if configured."""
@@ -1533,7 +1526,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self.state.continuous_hr_enabled = enabled
         new_opts = {**self.entry.options, CONF_CONTINUOUS_HR: enabled}
         if new_opts != dict(self.entry.options):
-            self._internal_options_save = True
+            # Saved only: the entry is not reloaded, so the switch acts on the running coordinator
             self.hass.config_entries.async_update_entry(self.entry, options=new_opts)
         self.async_update_listeners()
         if enabled:
