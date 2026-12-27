@@ -1,9 +1,9 @@
 # Runs the tests on a real Home Assistant core with all Bluetooth faked. Pins match that release.
-homeassistant==2026.12.2
+homeassistant==2026.12.3
 pytest==9.2.0
 pytest-asyncio==1.5.0
 # Home Assistant's own test helpers, for the tests that read back what its recorder kept
-pytest-homeassistant==2026.12.2
+pytest-homeassistant==2026.12.3
 Pillow==13.0.0
 SQLAlchemy==2.1.9
 aiohasupervisor==0.11.0
@@ -19,7 +19,7 @@ gazetteer-matcher==1.1.0
 ha-ffmpeg==3.2.2
 habluetooth==7.2.1
 hassil==3.13.1
-home-assistant-frontend==20261125.5
+home-assistant-frontend==20261125.7
 home-assistant-intents==2026.12.1
 ifaddr==0.2.0
 mutagen==1.48.1
