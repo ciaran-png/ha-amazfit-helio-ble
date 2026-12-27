@@ -1,12 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.4.1, 2026-12-26
 
 Covered by the tests, not run on a strap.
 
 - **Fixed: a strap that left while the Continuous 1 Hz Stream was on could stay in range.** Home Assistant reports a strap it no longer hears once. If that came while the strap was connected, and the link dropped later, `In Bluetooth Range` stayed on and `Heart Rate` kept its last reading. Both now change about half a minute after the link is lost, unless the strap is heard again.
 - **Fixed: a key changed with Reconfigure could load the strap twice** and put a warning about an update listener in the log. It is loaded once.
 - README: the Marketplace steps for Home Assistant 2026.11 and later, and the two options.
+- The manifest names the integration's category, health and wellbeing.
 
 ## 0.4.0, 2026-12-24
 
