@@ -48,6 +48,7 @@
       s: ["_vibrate_wrist", "_buzz_wrist"],
     },
     sync: { d: "button", tk: ["sync_now", "refresh"], n: ["sync now"], s: ["_sync_now"] },
+    pause: { d: "switch", tk: ["phone_pause"], n: ["pause for phone app"], s: ["_pause_for_phone_app"] },
     last_sync: { d: "sensor", tk: ["last_sync"], n: ["last sync"], s: ["_last_sync"] },
   };
 
@@ -419,6 +420,8 @@
     }
 
     _status() {
+      // First, for while the phone has the strap it is often not heard here
+      if (this._on("pause")) return { text: "Left to your phone", tone: "idle" };
       const inRange = this._on("in_range");
       const r = this._st("in_range");
       if (inRange === false && r) return { text: `Out of range since ${this._since(new Date(r.last_changed))}`, tone: "away" };
@@ -477,7 +480,7 @@
           ? `<button class="rest" data-more="resting" aria-label="Resting heart rate ${Math.round(rest)} beats per minute">
                <span class="k">Resting</span><span class="v">${Math.round(rest)}</span></button>`
           : "";
-      const beating = hr !== undefined && fresh && worn !== false && this._on("in_range") !== false;
+      const beating = hr !== undefined && fresh && worn !== false && this._on("in_range") !== false && !this._on("pause");
       const compact = this._config.layout === "compact";
       const bat = compact ? this._num("battery") : undefined;
       const chg = compact ? this._on("charging") : undefined;
@@ -756,7 +759,9 @@
       } catch (e) {
         // The raw error can carry addresses and technical words; say it plainly.
         this._feedback.error =
-          key === "buzz" ? "Could not buzz the strap. Bring it closer and try again." : "Could not reach the strap. Bring it closer and try again.";
+          this._on("pause") ? "The strap is left to your phone right now. Turn off Pause for Phone App first."
+          : key === "buzz" ? "Could not buzz the strap. Bring it closer and try again."
+          : "Could not reach the strap. Bring it closer and try again.";
         this._live.textContent = this._feedback.error;
       }
       this._busy[key] = false;

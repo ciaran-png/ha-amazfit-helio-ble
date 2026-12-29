@@ -339,6 +339,9 @@
     "switch": {
       "continuous_hr": {
         "name": "Continuous 1 Hz Stream"
+      },
+      "phone_pause": {
+        "name": "Pause for Phone App"
       }
     }
   },

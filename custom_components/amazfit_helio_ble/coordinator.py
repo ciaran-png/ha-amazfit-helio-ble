@@ -22,6 +22,7 @@ from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryAuthFailed, HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 from homeassistant.util import dt as dt_util
 
@@ -33,6 +34,7 @@ from .const import (
     DEFAULT_NAME,
     DEFAULT_POLL_INTERVAL,
     DOMAIN,
+    LEFT_TO_PHONE,
     UUID_CHAR_FW_REV,
     UUID_CHAR_HW_REV,
 )
@@ -140,6 +142,8 @@ _FILL_SKIN_TEMPERATURE_REACH_S = 9 * 60.0
 _FILL_STRESS_REACH_S = 30 * 60.0
 # After a live link drops, how long no adapter may hear the strap before it counts as out of range.
 _AWAY_AFTER_DROP_S = 30.0
+# How long the strap is left to the phone app. Reading a day takes that a minute or two, finding the strap can take longer
+_PHONE_PAUSE_S = 15 * 60
 
 
 def _in_order_payload(packets: list[bytes]) -> bytes:
@@ -187,6 +191,11 @@ def _build_4b_ts(when: dt.datetime) -> bytes:
 
 class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     """Manages passive BLE presence and active GATT / Zepp OS sessions for an Amazfit Helio Strap."""
+
+    # Ends the time the strap is left to the phone app; None when it is not
+    _end_phone_pause: CALLBACK_TYPE | None = None
+    # The connection of the periodic poll that is running
+    _poll_client: BleakClient | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
@@ -296,6 +305,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     async def async_stop(self) -> None:
         """Cleanly cancel background streaming, wait for in-flight GATT operations, and disconnect."""
         self._stopping = True
+        if self._end_phone_pause:
+            self._end_phone_pause()
+            self._end_phone_pause = None
         if self._unsub_adv:
             self._unsub_adv()
             self._unsub_adv = None
@@ -1263,7 +1275,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
     async def _async_update_data(self) -> HelioStrapState:
         """Periodic sync (runs even while continuous 1 Hz HR stream is active)."""
-        if self._stopping:
+        if self._stopping or self.paused_for_phone:
             return self.state
 
         if self.state.continuous_hr_enabled:
@@ -1295,11 +1307,13 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             return self.state
 
         async with self._lock:
-            if self._stopping or (self._active_client and self._active_client.is_connected):
+            if self._stopping or self.paused_for_phone or (self._active_client and self._active_client.is_connected):
                 return self.state
             client: BleakClient | None = None
             try:
-                client = await establish_connection(BleakClient, ble_device, self.state.name)
+                client = self._poll_client = await establish_connection(BleakClient, ble_device, self.state.name)
+                if self.paused_for_phone:  # that was asked for while this was still connecting
+                    return self.state
                 self.state.in_range = True
                 await self._read_device_info_once(client)
                 try:
@@ -1323,10 +1337,12 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             except ConfigEntryAuthFailed:
                 raise
             except Exception as err:
-                if client is not None and is_missing_characteristic(err):
+                # A connection that the pause cut off has lost its services too. Nothing is wrong with the stored ones.
+                if client is not None and is_missing_characteristic(err) and not self.paused_for_phone:
                     await async_reset_gatt_cache(client)
                 _LOGGER.debug("Helio BLE poll skipped/failed (%s): %s", self.address, err)
             finally:
+                self._poll_client = None
                 if client is not None and client.is_connected:
                     try:
                         await client.disconnect()
@@ -1334,7 +1350,43 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         pass
         return self.state
 
+    @property
+    def paused_for_phone(self) -> bool:
+        """Whether Home Assistant stays away from the strap, so that the phone app can connect to it."""
+        return self._end_phone_pause is not None
+
+    async def async_pause_for_phone(self) -> None:
+        """Let go of the strap, also in the middle of a read, and stay away for a while.
+
+        The strap takes one session with its key at a time. What it logs meanwhile is read afterwards.
+        """
+        if self._end_phone_pause:
+            self._end_phone_pause()
+        self._end_phone_pause = async_call_later(self.hass, _PHONE_PAUSE_S, self.async_resume_after_phone)
+        self.async_update_listeners()
+        await self._stop_stream_task()
+        if self.state.continuous_hr_enabled:  # does nothing, unless the pause was ended while the stream let go
+            self._ensure_stream_task()
+        if self._poll_client is not None:
+            try:
+                await self._poll_client.disconnect()
+            except Exception as err:
+                _LOGGER.debug("Letting go of the strap for the phone: %s", err)
+
+    @callback
+    def async_resume_after_phone(self, _now: dt.datetime | None = None) -> None:
+        """The time is up, or somebody ended it. A phone that is still connected is waited for like any strap out of reach."""
+        if self._end_phone_pause:
+            self._end_phone_pause()
+            self._end_phone_pause = None
+        self.async_update_listeners()
+        if self.state.continuous_hr_enabled:
+            self._ensure_stream_task()
+        self.hass.async_create_task(self.async_request_refresh())
+
     def _ensure_stream_task(self) -> None:
+        if self.paused_for_phone:
+            return
         if not self._stopping and (self._stream_task is None or self._stream_task.done()):
             self._stream_task = self.hass.async_create_background_task(
                 self._run_continuous_stream(),
@@ -1342,13 +1394,15 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             )
 
     async def _stop_stream_task(self) -> None:
-        if self._stream_task and not self._stream_task.done():
-            self._stream_task.cancel()
+        task = self._stream_task
+        if task and not task.done():
+            task.cancel()
             try:
-                await self._stream_task
+                await task
             except asyncio.CancelledError:
                 pass
-        self._stream_task = None
+        if self._stream_task is task:  # not one that was started meanwhile
+            self._stream_task = None
 
     async def _async_handle_session_error(
         self, client: BleakClient | None, err: Exception, backoff_s: float
@@ -1564,6 +1618,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             return
 
         async with self._lock:
+            if self.paused_for_phone:
+                raise HomeAssistantError(LEFT_TO_PHONE)
             # Re-check inside _lock in case the background stream finished connecting while we waited
             if self._active_client and self._active_client.is_connected and self._active_codec:
                 try:
@@ -1581,6 +1637,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             client: BleakClient | None = None
             try:
                 client = await establish_connection(BleakClient, ble_device, self.state.name)
+                if self.paused_for_phone:
+                    raise HomeAssistantError(LEFT_TO_PHONE)
                 codec = await self._setup_zepp_session(client, full_poll=False)
                 await self._pulse_haptic_on_client(client, codec, duration_s)
             except ConfigEntryAuthFailed as err:

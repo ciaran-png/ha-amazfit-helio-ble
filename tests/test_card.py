@@ -136,3 +136,35 @@ def test_register_card_skips_when_file_missing() -> None:
         add_url.assert_not_called()
 
     asyncio.run(run())
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
+@pytest.mark.parametrize("in_range", ["on", "off"])
+def test_the_card_says_that_the_strap_is_left_to_the_phone(in_range: str) -> None:
+    """In its header, whether or not the strap is still heard, and when a button is pressed that needs the strap."""
+    script = f"""
+      globalThis.window = globalThis;
+      globalThis.HTMLElement = class {{ attachShadow() {{ return {{}}; }} }};
+      const defined = {{}};
+      globalThis.customElements = {{ get: (n) => defined[n], define: (n, c) => {{ defined[n] = c; }} }};
+      require({str(CARD)!r});
+      const card = new defined["amazfit-helio-card"]();
+      const entities = {{}}, states = {{}};
+      for (const [id, key, state] of [
+        ["button.strap_sync_now", "sync_now", "unknown"], ["button.strap_vibrate_wrist", "vibrate_wrist", "unknown"],
+        ["binary_sensor.strap_in_bluetooth_range", "in_range", {in_range!r}], ["switch.strap_pause_for_phone_app", "phone_pause", "on"],
+      ]) {{
+        entities[id] = {{ entity_id: id, platform: "amazfit_helio_ble", device_id: "one", translation_key: key }};
+        states[id] = {{ state, attributes: {{}}, last_changed: "2026-01-01T00:00:00Z" }};
+      }}
+      Object.assign(card, {{ _config: {{ device: "one", layout: "full" }}, _live: {{}}, _renderActions() {{}}, _update() {{}} }});
+      card.hass = {{ entities, states, callService: async () => {{ throw new Error("refused"); }} }};
+      (async () => {{
+        console.log(card._status().text);
+        for (const key of ["sync", "buzz"]) {{ await card._press(key); console.log(card._feedback.error); }}
+        process.exit(0);
+      }})();
+    """
+    res = subprocess.run(["node", "-e", script], capture_output=True, text=True, timeout=30, check=True)
+    left = "The strap is left to your phone right now. Turn off Pause for Phone App first."
+    assert res.stdout.splitlines() == ["Left to your phone", left, left]

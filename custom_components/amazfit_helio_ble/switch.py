@@ -1,4 +1,4 @@
-"""Switch for toggling live 1 Hz continuous heart-rate streaming vs battery-saver polling."""
+"""Switches: the live 1 Hz heart-rate stream, and leaving the strap to the phone app for a while."""
 from __future__ import annotations
 
 from typing import Any
@@ -20,7 +20,10 @@ async def async_setup_entry(
     async_add_entities: AddEntitiesCallback,
 ) -> None:
     coordinator: HelioBleCoordinator = hass.data[DOMAIN][entry.entry_id]
-    async_add_entities([HelioContinuousHeartRateSwitch(coordinator)])
+    entities: list[SwitchEntity] = [HelioContinuousHeartRateSwitch(coordinator)]
+    if coordinator.has_auth_key:  # without the key Home Assistant is no hindrance to the phone
+        entities.append(HelioPhonePauseSwitch(coordinator))
+    async_add_entities(entities)
 
 
 class HelioContinuousHeartRateSwitch(HelioBleEntity, SwitchEntity):
@@ -42,3 +45,24 @@ class HelioContinuousHeartRateSwitch(HelioBleEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         await self.coordinator.async_set_continuous_hr(False)
+
+
+class HelioPhonePauseSwitch(HelioBleEntity, SwitchEntity):
+    """Leave the strap to the phone app. It turns itself off again after a quarter of an hour."""
+
+    _attr_name = "Pause for Phone App"
+    _attr_icon = "mdi:cellphone-link"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: HelioBleCoordinator) -> None:
+        super().__init__(coordinator, "phone_pause")
+
+    @property
+    def is_on(self) -> bool:
+        return self.coordinator.paused_for_phone
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_pause_for_phone()
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        self.coordinator.async_resume_after_phone()
