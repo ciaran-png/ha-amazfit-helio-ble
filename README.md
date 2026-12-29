@@ -25,12 +25,12 @@
 
 ## Highlights
 
-- **34 local entities (31 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI, `0x2A37` RR-interval HRV (`RMSSD ms`) and an experimental Blood Oxygen sensor.
+- **35 local entities (32 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI, `0x2A37` RR-interval HRV (`RMSSD ms`) and an experimental Blood Oxygen sensor.
 - **Your night, from the strap itself:** sleep score, light, deep, REM and awake minutes, when you fell asleep and woke up, and skin temperature, breathing rate and HRV over the night.
 - **Two flexible operating modes:**
-  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 34 entities, sleep/wake events, and silent wrist haptics.
+  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 35 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and choose **Heart rate and battery only** at setup — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
-- **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(note: while continuous streaming is ON, Home Assistant holds the primary `0xFEE0` GATT link, so the Zepp phone app cannot sync until you flip the stream switch OFF)*.
+- **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(while it is ON, Home Assistant holds the strap and the Zepp app cannot sync: see [Using the Zepp app as well](#using-the-zepp-app-as-well))*.
 - **Keeps recording away from home, and the gap is filled in:** The strap writes one record per minute to its own memory with nothing connected. Back in range, with an `auth_key`, its counters catch up and the minutes Home Assistant missed are written into its history. See [Away from Home Assistant](#away-from-home-assistant).
 
 ---
@@ -127,7 +127,7 @@ Notes:
 
 ---
 
-## Entities (34 Total)
+## Entities (35 Total)
 
 | Entity | Type | Unit / Class | Mode | Description |
 |---|---|---|---|---|
@@ -137,6 +137,7 @@ Notes:
 | `In Bluetooth Range` | `binary_sensor` | `connectivity` | Both | Passive BLE presence across local adapters & ESPHome proxies |
 | `Signal Strength` | `sensor` | `dBm` | Both | Passive BLE RSSI (diagnostic, disabled by default) |
 | `Continuous 1 Hz Stream` | `switch` | config | Both | Toggle persistent 1 Hz stream vs. periodic battery-saver polling |
+| `Pause for Phone App` | `switch` | config | `auth_key` | Leaves the strap to the Zepp app for 15 minutes, then turns itself off. See [Using the Zepp app as well](#using-the-zepp-app-as-well) |
 | `Sync Now` | `button` | config | Both | Trigger immediate on-demand BLE poll |
 | `Stress Score` | `sensor` | `1–100` | `auth_key` | On-device 5-minute automatic HRV stress score (`0x004B` / `0x13`) |
 | `Daily Exertion` | `sensor` | load | `auth_key` | Cumulative daily aerobic + high-HR training load (`0x0022`) |
@@ -179,6 +180,21 @@ Notes:
 - **Not yet run against real readings by the author.** On the strap this was developed on (`FW 3.3.6.5`) the log is empty. The layout comes from a log shared from a strap with `FW 3.27.0.1` in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1), where the readings shared were five and ten minutes apart. If you enable it, a note there on whether it matches the Zepp app is welcome.
 - The strap keeps a second blood oxygen log for the night (`0x26`). On the development strap all 44 entries over three weeks were identical, so it is not used.
 - A wellness figure, not a medical one.
+
+## Using the Zepp app as well
+
+The strap takes one connection with its key at a time. While Home Assistant has it, the Zepp app cannot sync, and while the Zepp app has it, Home Assistant waits.
+
+1. Turn on **Pause for Phone App** on the strap's device page, under *Configuration*. Home Assistant lets go of the strap at once, also in the middle of a read or of the live stream.
+2. Sync in the Zepp app.
+3. After 15 minutes the switch turns itself off and Home Assistant carries on, with the live stream too if it was on. Turn it off earlier if you are done.
+
+Meanwhile `Sync Now` and `Vibrate Wrist` only say that the strap is left to your phone. The Zepp app still gets everything, because Home Assistant reads the strap's logs without clearing them. Afterwards Home Assistant [fills in the minutes it missed](#away-from-home-assistant), with one heart rate a minute. `Stress Score` is only filled in after a gap of half an hour or more.
+
+- **To sync at a fixed time,** turn the switch on from an automation. The Zepp app still has to sync in those 15 minutes: open it if it does not do so by itself.
+- **Right after setting up, and after updating from a version before 0.4.0,** Home Assistant reads back up to two days and has the strap most of the time for the first 20 minutes or so.
+- **If the Zepp app keeps holding the strap,** `Last Sync` stands still. Close the app, or turn off Bluetooth on the phone for a moment.
+- **Heart rate and battery only** needs none of this: without a key, Home Assistant and the Zepp app work side by side.
 
 ## Away from Home Assistant
 
