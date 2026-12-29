@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0, 2026-12-29
+
+- **New switch: Pause for Phone App.** The strap takes one connection with its key at a time, so the Zepp app could not sync while Home Assistant had it ([issue 2](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/2)). The switch makes Home Assistant let go at once, also in the middle of a read or of the live stream, and stay away for 15 minutes. Then it turns itself off, and Home Assistant carries on where it was and fills in the minutes in between (`Stress Score` only after a longer gap). It reads the strap's logs without clearing them, so the Zepp app still gets everything.
+- While the pause is on, `Sync Now` and `Vibrate Wrist` say so instead of connecting, on the card too.
+- README: how to use the Zepp app as well.
+- Run on a Helio Strap (A2445, FW 3.3.6.5) through an ESPHome Bluetooth proxy: let go within 0.2 seconds, out of the live stream and out of a running sync. Left alone, the switch turned itself off after 15 minutes both times, and no connection was made to the strap in between. Ended by hand, the next complete sync was there 11 and 12 seconds later, and no minute was missing from the history. The Zepp app itself was not part of this test.
+
 ## 0.4.1, 2026-12-26
 
 Covered by the tests, not run on a strap.
