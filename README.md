@@ -186,7 +186,7 @@ Notes:
 The strap takes one connection with its key at a time. While Home Assistant has it, the Zepp app cannot sync, and while the Zepp app has it, Home Assistant waits.
 
 1. Turn on **Pause for Phone App** on the strap's device page, under *Configuration*. Home Assistant lets go of the strap at once, also in the middle of a read or of the live stream.
-2. Sync in the Zepp app.
+2. Sync in the Zepp app. If it does not sync right away, force close the app and open it again ([reported from Android](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/2)).
 3. After 15 minutes the switch turns itself off and Home Assistant carries on, with the live stream too if it was on. Turn it off earlier if you are done.
 
 Meanwhile `Sync Now` and `Vibrate Wrist` only say that the strap is left to your phone. The Zepp app still gets everything, because Home Assistant reads the strap's logs without clearing them. Afterwards Home Assistant [fills in the minutes it missed](#away-from-home-assistant), with one heart rate a minute. `Stress Score` is only filled in after a gap of half an hour or more.
