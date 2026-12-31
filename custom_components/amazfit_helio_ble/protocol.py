@@ -1020,29 +1020,93 @@ CONFIG_TYPE_NAMES: dict[int, str] = {
 }
 
 CONFIG_GROUP_HEALTH = 0x08
-CONFIG_GROUP_NAMES: dict[int, str] = {CONFIG_GROUP_HEALTH: "health"}
+CONFIG_GROUP_WORKOUT = 0x09
+CONFIG_GROUP_NAMES: dict[int, str] = {
+    CONFIG_GROUP_HEALTH: "health",
+    CONFIG_GROUP_WORKOUT: "workout",
+    0x0A: "system",
+    0x0B: "bluetooth",
+}
 
+HEALTH_HEART_RATE_ALL_DAY = 0x01
+HEALTH_HIGH_HEART_RATE_ALERT = 0x02
+HEALTH_LOW_HEART_RATE_ALERT = 0x03
+HEALTH_ACTIVITY_HEART_RATE = 0x04
+HEALTH_SLEEP_HIGH_ACCURACY = 0x11
+HEALTH_SLEEP_BREATHING = 0x12
+HEALTH_STRESS_MONITORING = 0x13
+HEALTH_RELAXATION_REMINDER = 0x14
+HEALTH_HEART_HEALTH_MONITORING = 0x21
+HEALTH_HEART_HEALTH_QUIET_IN_SLEEP = 0x22
 HEALTH_SPO2_ALL_DAY_MONITORING = 0x31
 HEALTH_SPO2_LOW_ALERT = 0x32
+HEALTH_INACTIVITY_WARNINGS = 0x41
+WORKOUT_DETECTION_TYPES = 0x40
 
-# The settings Gadgetbridge names, by group. 0x41 to 0x46 and 0x51 to 0x57 are named as families
-# only. On FW 3.3.6.5 the health group also holds 0x15, 0x16, 0x17, 0x18, 0x21, 0x22, 0x71 and
-# 0x83, which are not identified and have no name here.
+# The one kind of activity this strap lists as allowed for WORKOUT_DETECTION_TYPES
+ACTIVITY_DETECTION_ANY = 0xDF
+
+# Names of settings, by group. Most are the ones Gadgetbridge uses. 0x21 and 0x22 of the health group
+# are named as the phone app is understood to use them. 0x54 belongs to the goals, which one is not
+# clear. On FW 3.3.6.5 the health group also holds 0x15 to 0x18, 0x71 and 0x83, the workout group
+# 0x04, 0x06, 0x07 and 0x50: what is said of those is not certain, and they have no name here.
 CONFIG_SETTING_NAMES: dict[int, dict[int, str]] = {
     CONFIG_GROUP_HEALTH: {
-        0x01: "heart_rate_all_day_monitoring",
-        0x02: "high_heart_rate_alert",
-        0x03: "low_heart_rate_alert",
-        0x04: "activity_heart_rate_monitoring",
-        0x11: "high_accuracy_sleep_monitoring",
-        0x12: "sleep_breathing_quality_monitoring",
-        0x13: "stress_monitoring",
-        0x14: "relaxation_reminder",
+        HEALTH_HEART_RATE_ALL_DAY: "heart_rate_all_day_monitoring",
+        HEALTH_HIGH_HEART_RATE_ALERT: "high_heart_rate_alert",
+        HEALTH_LOW_HEART_RATE_ALERT: "low_heart_rate_alert",
+        HEALTH_ACTIVITY_HEART_RATE: "activity_heart_rate_monitoring",
+        HEALTH_SLEEP_HIGH_ACCURACY: "high_accuracy_sleep_monitoring",
+        HEALTH_SLEEP_BREATHING: "sleep_breathing_quality_monitoring",
+        HEALTH_STRESS_MONITORING: "stress_monitoring",
+        HEALTH_RELAXATION_REMINDER: "relaxation_reminder",
+        HEALTH_HEART_HEALTH_MONITORING: "heart_health_monitoring",
+        HEALTH_HEART_HEALTH_QUIET_IN_SLEEP: "heart_health_quiet_in_sleep",
         HEALTH_SPO2_ALL_DAY_MONITORING: "spo2_all_day_monitoring",
         HEALTH_SPO2_LOW_ALERT: "spo2_low_alert",
-        **dict.fromkeys(range(0x41, 0x47), "inactivity_warnings"),
-        **dict.fromkeys(range(0x51, 0x58), "goals"),
+        HEALTH_INACTIVITY_WARNINGS: "inactivity_warnings",
+        0x42: "inactivity_warnings_start",
+        0x43: "inactivity_warnings_end",
+        0x44: "inactivity_warnings_quiet_time",
+        0x45: "inactivity_warnings_quiet_start",
+        0x46: "inactivity_warnings_quiet_end",
+        0x51: "goal_notification",
+        0x52: "goal_steps",
+        0x53: "goal_calories",
+        0x54: "goals",
+        0x55: "goal_sleep",
+        0x56: "goal_standing",
+        0x57: "goal_fat_burning",
     },
+    CONFIG_GROUP_WORKOUT: {
+        0x05: "heart_rate_zones",
+        0x20: "gps_preset",
+        0x30: "agps_reminder",
+        0x31: "agps_reminder_time",
+        WORKOUT_DETECTION_TYPES: "detection_types",
+        0x42: "detection_sensitivity",
+        0x51: "pool_length",
+    },
+}
+
+# Every setting this integration may change, with its type. A request that would change anything else
+# is refused before it is sent (check_config_request_000a). Group 0x0A must never get in here: its
+# setting 0x2D restarts the strap. Neither must 0x0B, the strap's connections, nor 0x00.
+WRITABLE_SETTINGS: dict[tuple[int, int], int] = {
+    (CONFIG_GROUP_HEALTH, HEALTH_HEART_RATE_ALL_DAY): CONFIG_TYPE_BYTE,
+    (CONFIG_GROUP_HEALTH, HEALTH_HIGH_HEART_RATE_ALERT): CONFIG_TYPE_BYTE,
+    (CONFIG_GROUP_HEALTH, HEALTH_LOW_HEART_RATE_ALERT): CONFIG_TYPE_BYTE,
+    (CONFIG_GROUP_HEALTH, HEALTH_ACTIVITY_HEART_RATE): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_SLEEP_HIGH_ACCURACY): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_SLEEP_BREATHING): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_STRESS_MONITORING): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_RELAXATION_REMINDER): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_HEART_HEALTH_MONITORING): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_HEART_HEALTH_QUIET_IN_SLEEP): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_SPO2_ALL_DAY_MONITORING): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_HEALTH, HEALTH_SPO2_LOW_ALERT): CONFIG_TYPE_BYTE,
+    (CONFIG_GROUP_HEALTH, HEALTH_INACTIVITY_WARNINGS): CONFIG_TYPE_BOOL,
+    (CONFIG_GROUP_WORKOUT, WORKOUT_DETECTION_TYPES): CONFIG_TYPE_BYTE_LIST,
 }
 
 # Values of a fixed width, little-endian and unsigned
@@ -1061,7 +1125,8 @@ class ZeppSetting:
     code: int
     type: int
     value: bool | int | str | tuple[int, ...]
-    # Only in an answer with constraints: the values a byte may take, the range of a short or an int
+    # Only in an answer with constraints: the values a byte or an entry of a byte list may take, the
+    # range of a short, an int or an entry of a short list
     allowed: tuple[int, ...] | None = None
     minimum: int | None = None
     maximum: int | None = None
@@ -1105,24 +1170,55 @@ def build_config_read_000a(group: int, codes: Sequence[int] = (), *, with_constr
     return bytes([CONFIG_CMD_READ, int(with_constraints), group, len(codes), *codes])
 
 
-def build_config_write_000a(group: int, version: int, settings: Sequence[tuple[int, int, int]]) -> bytes:
+def build_config_write_000a(
+    group: int, version: int, settings: Sequence[tuple[int, int, int | tuple[int, ...]]]
+) -> bytes:
     """Build `05 <group> <version> 00 <count>`, then `<code> <type> <value>` for each setting.
 
-    `version` is the group's version from the strap's own answer to a read. Only a value of a
-    fixed width can be written (bool, byte, short, int), and only a bool has been sent to a strap.
-    What the byte after the version stands for is not known; it is sent as 0.
+    `version` is the group's version from the strap's own answer to a read. Only the settings of
+    WRITABLE_SETTINGS can be written, each as its own type; ValueError for anything else. What the
+    byte after the version stands for is not known; it is sent as 0.
     """
     out = bytearray([CONFIG_CMD_WRITE, group, version, 0x00, len(settings)])
     for code, kind, value in settings:
-        fmt = _CONFIG_SCALAR_FORMATS.get(kind)
-        if fmt is None:
-            raise ValueError(f"A setting of type 0x{kind:02X} cannot be written")
-        number = int(bool(value)) if kind == CONFIG_TYPE_BOOL else int(value)
+        out += bytes([code, kind])
         try:
-            out += bytes([code, kind]) + struct.pack(fmt, number)
-        except struct.error as err:
+            if kind == CONFIG_TYPE_BYTE_LIST and isinstance(value, tuple):
+                out += bytes([len(value), *value])
+            elif kind in _CONFIG_SCALAR_FORMATS and not isinstance(value, tuple):
+                number = int(bool(value)) if kind == CONFIG_TYPE_BOOL else int(value)
+                out += struct.pack(_CONFIG_SCALAR_FORMATS[kind], number)
+            else:
+                raise ValueError(f"{value!r} cannot be written as type 0x{kind:02X}")
+        except (struct.error, ValueError) as err:
             raise ValueError(f"{value!r} does not fit a setting of type 0x{kind:02X}") from err
-    return bytes(out)
+    request = bytes(out)
+    check_config_request_000a(request)
+    return request
+
+
+def check_config_request_000a(payload: bytes) -> None:
+    """Raise ValueError for a request on Endpoint 0x000A that may not be sent.
+
+    The request for the groups and the read of a group may. A write may only if every setting in it
+    is one of WRITABLE_SETTINGS, of the type given there, with nothing left over.
+    """
+    if payload[:1] in (bytes([CONFIG_CMD_CAPABILITIES]), bytes([CONFIG_CMD_READ])):
+        return
+    if len(payload) < 5 or payload[0] != CONFIG_CMD_WRITE or payload[4] == 0:
+        raise ValueError(f"Not a settings request that may be sent: {payload.hex(' ')}")
+    group, idx = payload[1], 5
+    for _ in range(payload[4]):
+        parsed = _parse_config_setting(payload, idx, False)
+        if parsed is None:
+            raise ValueError(f"Not a settings request that may be sent: {payload.hex(' ')}")
+        setting, idx = parsed
+        if WRITABLE_SETTINGS.get((group, setting.code)) != setting.type:
+            raise ValueError(
+                f"Setting 0x{setting.code:02X} (type 0x{setting.type:02X}) of group 0x{group:02X} may not be changed"
+            )
+    if idx != len(payload):
+        raise ValueError(f"Not a settings request that may be sent: {payload.hex(' ')}")
 
 
 def parse_config_ack_000a(payload: bytes) -> bool | None:
@@ -1143,7 +1239,7 @@ def _parse_config_setting(data: bytes, idx: int, with_constraints: bool) -> tupl
     """Decode the setting that starts at `idx`: the setting, and where the next one starts.
 
     None for a setting that is cut short, of a type that is not known, or in a form whose layout
-    is not known: a list or a string that comes with constraints.
+    is not known: a string that comes with constraints.
     """
     if idx + 2 > len(data):
         return None
@@ -1169,13 +1265,17 @@ def _parse_config_setting(data: bytes, idx: int, with_constraints: bool) -> tupl
             hour, minute = struct.unpack_from("<BB", data, idx)
             value = f"{hour:02d}:{minute:02d}"
             idx += 2
-        elif with_constraints:
-            return None
         elif kind == CONFIG_TYPE_SHORT_LIST:
             value, idx = _config_list(data, idx, "<H")
+            if with_constraints:
+                # Two bytes that are not interpreted: 6 and 6, for lists of six
+                minimum, maximum = struct.unpack_from("<2xHH", data, idx)
+                idx += 6
         elif kind == CONFIG_TYPE_BYTE_LIST:
             value, idx = _config_list(data, idx, "<B")
-        elif kind == CONFIG_TYPE_STRING:
+            if with_constraints:
+                allowed, idx = _config_list(data, idx, "<B")
+        elif kind == CONFIG_TYPE_STRING and not with_constraints:
             end = data.index(0, idx)
             value = data[idx:end].decode("utf-8", errors="replace")
             idx = end + 1
@@ -1189,9 +1289,9 @@ def _parse_config_setting(data: bytes, idx: int, with_constraints: bool) -> tupl
 def parse_config_response_000a(payload: bytes) -> ZeppSettingsGroup | None:
     """Decode the answer to a read: `04 <status> <group> <version> <constraints 0|1> <count>`, then the settings.
 
-    Each setting is `<code> <type> <value>`. With constraints a byte is followed by a count and
-    its allowed values, a short or an int by its lowest and its highest value; a bool and a time
-    have none. None for anything that is not an answer with status 1. Decoding stops at the first
+    Each setting is `<code> <type> <value>`. With constraints a byte and a byte list are followed by a
+    count and the allowed values, a short and an int by the lowest and the highest value, a short
+    list by two more bytes and then those two; a bool and a time have none. None for anything that is not an answer with status 1. Decoding stops at the first
     setting that is cut short or whose type or form is not known: the settings before it are
     returned, and the rest of the answer is kept in `undecoded`.
     """
