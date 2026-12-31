@@ -12,7 +12,7 @@
 - The settings are read once each time Home Assistant opens a session with the strap. With the Continuous 1 Hz Stream off, a change connects for a moment, as `Vibrate Wrist` does. While `Pause for Phone App` is on it says so instead.
 - Left out: the sleep schedule, alarms, goals, heart rate zones, and settings whose meaning is not certain. A list in the code says which settings can be written, and every request is checked against it.
 - Protocol notes: the strap's settings service (endpoint `0x000A`), in the layout the [Gadgetbridge](https://gadgetbridge.org) project describes, with what the strap answered; the daily exertion record; what is known of the logs `0x27`, `0x39`, `0x3B` and `0x4A`.
-- Run on a Helio Strap (A2445, FW 3.3.6.5): the action, and switching blood oxygen monitoring off and on, each confirmed by the strap in under two seconds. Heart rate during activity, heart health monitoring and activity detection were switched on with the same messages. The other settings are covered by the tests and have not been changed on a strap.
+- Run on a Helio Strap (A2445, FW 3.3.6.5): the action, and off and on again for blood oxygen, stress and heart health monitoring and for activity detection, and the heart rate interval to 10 minutes and back to continuous. The strap confirmed each change, most of them in under a second. Heart rate during activity was switched on. The other settings are covered by the tests and have not been changed on a strap. `7-Day Exertion` showed the value of the strap's own log.
 
 ## 0.5.0, 2026-12-29
 
