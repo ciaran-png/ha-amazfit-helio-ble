@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .protocol import HelioSleepNight
+    from .protocol import HelioSleepNight, ZeppSetting
 
 
 @dataclass
@@ -52,8 +52,9 @@ class HelioStrapState:
     skin_temperature_c: float | None = None
     # Newest reading of the blood oxygen log; read only while its sensor is enabled
     blood_oxygen_pct: int | None = None
-    # The strap's own setting for taking blood oxygen readings through the day; None while it is not known
-    blood_oxygen_monitoring: bool | None = None
+    # The strap's own settings by group and code, as it reported them last. Only those the integration
+    # can change are kept, and only if the strap gave them the type they are known to have.
+    strap_settings: dict[tuple[int, int], ZeppSetting] = field(default_factory=dict)
     # The newest night the strap has analysed, and the averages of its other logs over that night.
     last_night: HelioSleepNight | None = None
     night_skin_temperature_c: float | None = None

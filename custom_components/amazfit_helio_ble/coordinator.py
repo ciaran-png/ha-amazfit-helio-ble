@@ -3,13 +3,15 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import replace
 import datetime as dt
 from datetime import timedelta
 import logging
 import statistics
 import struct
 import time
+from types import MappingProxyType
 from typing import Any
 import zlib
 
@@ -53,8 +55,11 @@ from .protocol import (
     CONFIG_CMD_WRITE_REPLY,
     CONFIG_GROUP_HEALTH,
     CONFIG_GROUP_NAMES,
+    CONFIG_GROUP_WORKOUT,
     CONFIG_SETTING_NAMES,
-    CONFIG_TYPE_BOOL,
+    CONFIG_STATUS_OK,
+    CONFIG_TYPE_BYTE,
+    CONFIG_TYPE_BYTE_LIST,
     CONFIG_TYPE_NAMES,
     ENDPOINT_AUTH,
     ENDPOINT_BATTERY,
@@ -70,8 +75,6 @@ from .protocol import (
     FETCH_SKIN_TEMPERATURE,
     FETCH_SLEEP_HRV,
     FETCH_SLEEP_SESSION,
-    HEALTH_SPO2_ALL_DAY_MONITORING,
-    HEALTH_SPO2_LOW_ALERT,
     SKIN_TEMPERATURE_RECORD_SIZE,
     HelioSleepNight,
     HELIO_DEFAULT_NAME,
@@ -83,14 +86,17 @@ from .protocol import (
     UUID_CHAR_CHUNKED_WRITE,
     UUID_CHAR_HEART_RATE_MEAS,
     UUID_SVC_HUAMI_FEE0,
+    WRITABLE_SETTINGS,
     ZeppAuthError,
     ZeppAuthSession,
     ZeppChunkCodec,
+    ZeppSetting,
     ZeppSettingsGroup,
     build_config_capabilities_000a,
     build_config_read_000a,
     build_config_write_000a,
     build_find_band_001a,
+    check_config_request_000a,
     compute_rmssd_ms,
     parse_activity_0016,
     parse_4b_start_header,
@@ -165,9 +171,19 @@ _AWAY_AFTER_DROP_S = 30.0
 _PHONE_PAUSE_S = 15 * 60
 # How long the strap has to answer a request on its settings endpoint
 _SETTINGS_ANSWER_TIMEOUT_S = 5.0
-# The read of the blood oxygen monitoring setting and its low alert, the request that was run on a strap
-_BLOOD_OXYGEN_SETTINGS_READ = build_config_read_000a(
-    CONFIG_GROUP_HEALTH, (HEALTH_SPO2_ALL_DAY_MONITORING, HEALTH_SPO2_LOW_ALERT)
+# The groups that hold the settings Home Assistant shows. Each is read whole, once per session
+_SETTINGS_GROUPS = (CONFIG_GROUP_HEALTH, CONFIG_GROUP_WORKOUT)
+# A group that got no answer this many times in a row is only asked for once an hour, so that a strap
+# that never answers does not hold up every poll
+_SETTINGS_MAX_MISSES = 2
+_SETTINGS_RETRY_S = 3600.0
+# How long a change waits for the strap's service directory in a session that has just begun
+_DIRECTORY_TIMEOUT_S = 2.0
+# Said in the answer of the research action itself, which people attach to public reports
+_SETTINGS_ARE_PERSONAL = (
+    "This holds personal settings: your goals, your heart rate zones and the times of your reminders, readable "
+    "and in the hex. Look through it before you attach it to a public issue, and leave out what you would "
+    "rather keep to yourself."
 )
 
 
@@ -195,6 +211,31 @@ def _describe_failed_transfer(result: dict[str, Any]) -> str:
         f"{result['error']}; start reply {bytes(result['start_header'][:7]).hex() or 'none'}, "
         f"{len(result['packets'])} packets, closing reply {bytes(result['done_header'] or b'').hex() or 'none'}"
     )
+
+
+def _is_answer_of_kind(cmd: int) -> Callable[[bytes], bool]:
+    """Whether an answer on the settings endpoint is of a kind, by its first byte."""
+    return lambda payload: payload[:1] == bytes([cmd])
+
+
+def _is_settings_of(number: int, codes: Sequence[int], with_constraints: bool) -> Callable[[bytes], bool]:
+    """Whether an answer is the one to a read of a group, or of these settings of it.
+
+    The strap can answer late. An answer for another group, of the other kind, or with settings that
+    were not asked for belongs to a request that was given up on. A refusal is taken as it comes.
+    """
+
+    def matches(payload: bytes) -> bool:
+        if payload[:1] != bytes([CONFIG_CMD_READ_REPLY]):
+            return False
+        if len(payload) < 5 or payload[1] != CONFIG_STATUS_OK:
+            return True
+        if payload[2] != number or payload[4] == int(not with_constraints):
+            return False
+        group = parse_config_response_000a(payload) if codes else None
+        return group is None or all(setting.code in codes for setting in group.settings)
+
+    return matches
 
 
 def _settings_answer(number: int, answer: bytes | None, with_constraints: bool) -> ZeppSettingsGroup | None:
@@ -270,10 +311,13 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
     _poll_client: BleakClient | None = None
     # The endpoints in the service directory the strap sent last
     _listed_endpoints: frozenset[int] = frozenset()
-    # The version of the health settings group in the strap's last answer; a change is written with it
-    _health_settings_version: int | None = None
-    # The request on the settings endpoint that is waiting: the command byte of its answer, and where that goes
-    _settings_waiter: tuple[int, asyncio.Future[bytes]] | None = None
+    # The version of each group of settings in the strap's last answer; a change is written with it
+    _settings_versions: Mapping[int, int] = MappingProxyType({})
+    # The groups the strap has answered for, and for the others how often in a row it did not, and when last
+    _settings_answered: frozenset[int] = frozenset()
+    _settings_misses: Mapping[int, tuple[int, float]] = MappingProxyType({})
+    # The request on the settings endpoint that is waiting: whether an answer is its own, and where that goes
+    _settings_waiter: tuple[Callable[[bytes], bool], asyncio.Future[bytes]] | None = None
 
     def __init__(self, hass: HomeAssistant, entry: ConfigEntry) -> None:
         self.entry = entry
@@ -304,6 +348,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         self._write_lock = asyncio.Lock()
         self._fetch_lock = asyncio.Lock()
         self._settings_lock = asyncio.Lock()
+        self._settings_change_lock = asyncio.Lock()
         self._unsub_adv: CALLBACK_TYPE | None = None
         self._unsub_unavail: CALLBACK_TYPE | None = None
         self._stream_task: asyncio.Task[None] | None = None
@@ -502,6 +547,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         payload: bytes,
         encrypt: bool | None = None,
     ) -> None:
+        if endpoint == ENDPOINT_CONFIG:
+            # Nothing passes here that could change a setting other than the ones that are known
+            check_config_request_000a(payload)
         use_enc = self._encrypted_eps.get(endpoint, False) if encrypt is None else encrypt
         async with self._write_lock:
             for chunk in codec.encode_message(endpoint, payload, encrypt=use_enc):
@@ -1326,7 +1374,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 await asyncio.wait_for(got_telemetry.wait(), timeout=3.0)
             except asyncio.TimeoutError:
                 pass
-            await self._refresh_blood_oxygen_monitoring(client, codec)
+            await self._refresh_strap_settings(client, codec, _SETTINGS_GROUPS)
             await self._poll_extended_zepp_metrics(client, codec, night_logs=night_logs)
         return codec
 
@@ -1374,9 +1422,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     try:
                         await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_BATTERY, b"\x03")
                         await self._send_zepp(self._active_client, self._active_codec, ENDPOINT_STEPS, b"\x03")
-                        if self.state.blood_oxygen_monitoring is None:
-                            # Not learned when this session began: asked again
-                            await self._refresh_blood_oxygen_monitoring(self._active_client, self._active_codec)
+                        # Asked again for what was not learned when this session began
+                        unanswered = [g for g in _SETTINGS_GROUPS if g not in self._settings_answered]
+                        await self._refresh_strap_settings(self._active_client, self._active_codec, unanswered)
                         await self._poll_extended_zepp_metrics(self._active_client, self._active_codec)
                         self.state.last_sync = dt_util.utcnow()
                     except ConfigEntryAuthFailed:
@@ -1752,21 +1800,21 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
     @callback
     def _on_settings_payload(self, payload: bytes) -> None:
-        """Hand an answer on the settings endpoint to the request that is waiting for one of its kind."""
+        """Hand an answer on the settings endpoint to the request that is waiting, if it is its own."""
         waiter = self._settings_waiter
-        if waiter is not None and payload[:1] == bytes([waiter[0]]) and not waiter[1].done():
+        if waiter is not None and not waiter[1].done() and waiter[0](payload):
             waiter[1].set_result(payload)
 
     async def _settings_request(
-        self, client: BleakClient, codec: ZeppChunkCodec, request: bytes, answer_cmd: int
+        self, client: BleakClient, codec: ZeppChunkCodec, request: bytes, is_answer: Callable[[bytes], bool]
     ) -> bytes | None:
         """Send one request on the settings endpoint and return the strap's answer to it. None if none came.
 
-        Requests take turns: an answer says what kind of request it belongs to, not which one.
+        Requests take turns. What arrives while none waits, or is not its answer, is dropped.
         """
         async with self._settings_lock:
             answer: asyncio.Future[bytes] = asyncio.get_running_loop().create_future()
-            self._settings_waiter = (answer_cmd, answer)
+            self._settings_waiter = (is_answer, answer)
             try:
                 await self._send_zepp(client, codec, ENDPOINT_CONFIG, request)
                 deadline = time.monotonic() + _SETTINGS_ANSWER_TIMEOUT_S
@@ -1779,88 +1827,158 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             finally:
                 self._settings_waiter = None
 
-    async def _read_blood_oxygen_monitoring(self, client: BleakClient, codec: ZeppChunkCodec) -> bool | None:
-        """Ask the strap whether it takes blood oxygen readings through the day, and show what it says.
+    async def _lists_settings(self, client: BleakClient) -> bool:
+        """Whether the strap's service directory has the settings endpoint. Waits a moment for the first directory."""
+        deadline = time.monotonic() + _DIRECTORY_TIMEOUT_S
+        while not self._listed_endpoints and client.is_connected and time.monotonic() < deadline:
+            await asyncio.sleep(0.1)
+        return ENDPOINT_CONFIG in self._listed_endpoints
 
-        None if it did not say. A strap whose service directory has no settings endpoint is not asked
-        and has no setting to show, and neither has one whose answer lacks the setting. A strap that
-        gave no answer at all keeps what it said last.
+    async def _read_settings(
+        self, client: BleakClient, codec: ZeppChunkCodec, number: int, codes: Sequence[int] = ()
+    ) -> ZeppSettingsGroup | None:
+        """Read some settings of a group, or without codes all of them, those with the values they may take.
+
+        None if the strap gave no answer. One that has no such group, or answers something else,
+        gives a group without settings.
         """
-        value: bool | None = None
-        if ENDPOINT_CONFIG in self._listed_endpoints:
-            reply = await self._settings_request(client, codec, _BLOOD_OXYGEN_SETTINGS_READ, CONFIG_CMD_READ_REPLY)
-            if reply is None:
-                _LOGGER.debug("No answer to the read of the blood oxygen monitoring setting")
-                return None
-            group = parse_config_response_000a(reply)
-            setting = None
-            if group is not None and group.group == CONFIG_GROUP_HEALTH:
-                setting = group.get(HEALTH_SPO2_ALL_DAY_MONITORING)
-            if group is not None and setting is not None and setting.type == CONFIG_TYPE_BOOL:
-                self._health_settings_version = group.version
-                value = bool(setting.value)
-            else:
-                _LOGGER.debug("No blood oxygen monitoring setting in the strap's answer %s", reply.hex())
-        self._show_blood_oxygen_monitoring(value)
-        return value
+        whole = not codes
+        reply = await self._settings_request(
+            client,
+            codec,
+            build_config_read_000a(number, codes, with_constraints=whole),
+            _is_settings_of(number, codes, whole),
+        )
+        if reply is None:
+            _LOGGER.debug("No answer to the read of the strap's settings group 0x%02X", number)
+            return None
+        group = parse_config_response_000a(reply)
+        if group is None or group.group != number:
+            _LOGGER.debug("No settings of group 0x%02X in the strap's answer %s", number, reply.hex())
+            return ZeppSettingsGroup(number, 0, whole, 0, ())
+        self._settings_versions = {**self._settings_versions, number: group.version}
+        return group
+
+    async def _refresh_strap_settings(
+        self, client: BleakClient, codec: ZeppChunkCodec, numbers: Sequence[int]
+    ) -> None:
+        """Read these groups as one step of a session: one request each. If it fails, the session carries on.
+
+        A strap whose service directory has no settings endpoint is not asked. One that gives no
+        answer keeps what it said last, and after a few times is only asked now and then.
+        """
+        if ENDPOINT_CONFIG not in self._listed_endpoints:
+            return
+        try:
+            for number in numbers:
+                misses, last = self._settings_misses.get(number, (0, 0.0))
+                if misses >= _SETTINGS_MAX_MISSES and time.monotonic() - last < _SETTINGS_RETRY_S:
+                    continue
+                group = await self._read_settings(client, codec, number)
+                if group is None:
+                    if client.is_connected:  # otherwise it could not have answered
+                        self._settings_misses = {**self._settings_misses, number: (misses + 1, time.monotonic())}
+                    return
+                self._settings_misses = {n: m for n, m in self._settings_misses.items() if n != number}
+                self._settings_answered |= {number}
+                found = {setting.code: setting for setting in group.settings}
+                missing = [code for g, code in WRITABLE_SETTINGS if g == number and code not in found]
+                if group.undecoded and missing:
+                    # A setting of a type that is not known stands before them: asked for by code
+                    more = await self._read_settings(client, codec, number, missing)
+                    found |= {setting.code: setting for setting in more.settings} if more is not None else {}
+                self._keep_settings(number, {code: found.get(code) for g, code in WRITABLE_SETTINGS if g == number})
+        except (BleakError, OSError, RuntimeError) as err:
+            _LOGGER.debug("Reading the strap's settings failed: %s", err or type(err).__name__)
 
     @callback
-    def _show_blood_oxygen_monitoring(self, value: bool | None) -> None:
-        if value != self.state.blood_oxygen_monitoring:
-            self.state.blood_oxygen_monitoring = value
+    def _keep_settings(self, number: int, found: Mapping[int, ZeppSetting | None]) -> None:
+        """Show what the strap said of these settings; None for one it does not have, or that is not known now."""
+        settings = dict(self.state.strap_settings)
+        for code, setting in found.items():
+            known = settings.pop((number, code), None)
+            if setting is None or setting.type != WRITABLE_SETTINGS.get((number, code)):
+                continue
+            if setting.allowed is None and known is not None:
+                # Read without the values it may take, which are known already
+                setting = replace(setting, allowed=known.allowed)
+            settings[number, code] = setting
+        if settings != self.state.strap_settings:
+            self.state.strap_settings = settings
             self.async_update_listeners()
 
-    async def _refresh_blood_oxygen_monitoring(self, client: BleakClient, codec: ZeppChunkCodec) -> None:
-        """Read the monitoring setting as one step of a session. If it fails, the session carries on."""
-        try:
-            await self._read_blood_oxygen_monitoring(client, codec)
-        except (BleakError, OSError, RuntimeError) as err:
-            _LOGGER.debug("Reading the blood oxygen monitoring setting failed: %s", err or type(err).__name__)
+    @callback
+    def _forget_setting(self, number: int, code: int) -> None:
+        """What the strap holds here is not known any more. The live stream asks for the group again."""
+        self._settings_answered -= {number}
+        self._keep_settings(number, {code: None})
 
-    async def async_set_blood_oxygen_monitoring(self, enabled: bool) -> None:
-        """Turn the strap's all-day blood oxygen monitoring on or off, and check that the strap took it."""
+    async def _read_one_setting(
+        self, client: BleakClient, codec: ZeppChunkCodec, number: int, code: int
+    ) -> ZeppSetting | None:
+        """Ask the strap for one setting and show what it says. None if it did not say."""
+        group = await self._read_settings(client, codec, number, (code,))
+        if group is None:
+            return None
+        self._keep_settings(number, {code: group.get(code)})
+        return self.state.strap_settings.get((number, code))
+
+    async def async_change_setting(
+        self, number: int, code: int, value: bool | int | tuple[int, ...], name: str
+    ) -> None:
+        """Change one of the strap's settings, and check that the strap took it. `name` is for the messages."""
         if self._auth_key is None:
             raise HomeAssistantError("The strap's settings need the strap's key (auth_key).")
         await self._async_on_strap(
-            lambda client, codec: self._write_blood_oxygen_monitoring(client, codec, enabled),
-            "Changing blood oxygen monitoring failed",
+            lambda client, codec: self._write_setting(client, codec, number, code, value, name),
+            f"Changing {name} failed",
         )
 
-    async def _write_blood_oxygen_monitoring(
-        self, client: BleakClient, codec: ZeppChunkCodec, enabled: bool
+    async def _write_setting(
+        self,
+        client: BleakClient,
+        codec: ZeppChunkCodec,
+        number: int,
+        code: int,
+        value: bool | int | tuple[int, ...],
+        name: str,
     ) -> None:
         """Read the setting, write it with the group version of that answer, and read it again."""
-        current = await self._read_blood_oxygen_monitoring(client, codec)
-        version = self._health_settings_version
-        if current is None or version is None:
-            raise HomeAssistantError(
-                "The strap did not report a blood oxygen monitoring setting, so nothing was changed."
+        async with self._settings_change_lock:
+            current = None
+            if await self._lists_settings(client):
+                current = await self._read_one_setting(client, codec, number, code)
+            if current is None:
+                raise HomeAssistantError(f"The strap did not report its setting for {name}, so nothing was changed.")
+            if current.value == value:
+                return
+            if current.type in (CONFIG_TYPE_BYTE, CONFIG_TYPE_BYTE_LIST):
+                wanted = value if isinstance(value, tuple) else (value,)
+                if current.allowed is None or not set(wanted) <= set(current.allowed):
+                    raise HomeAssistantError(f"The strap does not list this value for {name}, so nothing was changed.")
+            request = build_config_write_000a(
+                number, self._settings_versions[number], [(code, current.type, value)]
             )
-        if current == enabled:
-            return
-        request = build_config_write_000a(
-            CONFIG_GROUP_HEALTH, version, [(HEALTH_SPO2_ALL_DAY_MONITORING, CONFIG_TYPE_BOOL, enabled)]
-        )
-        reply = await self._settings_request(client, codec, request, CONFIG_CMD_WRITE_REPLY)
-        accepted = parse_config_ack_000a(reply) if reply is not None else None
-        if reply is None or accepted is None:
-            raise HomeAssistantError("The strap did not acknowledge the change to blood oxygen monitoring.")
-        if not accepted:
-            raise HomeAssistantError(
-                f"The strap did not accept the change to blood oxygen monitoring (it answered {reply.hex(' ')})."
-            )
-        confirmed = await self._read_blood_oxygen_monitoring(client, codec)
-        if confirmed is None:
-            # Written, but what the strap holds now is not known
-            self._show_blood_oxygen_monitoring(None)
-            raise HomeAssistantError(
-                "The strap acknowledged the change, but blood oxygen monitoring could not be read back."
-            )
-        if confirmed != enabled:
-            raise HomeAssistantError(
-                "The strap acknowledged the change, but still reports blood oxygen monitoring "
-                f"{'on' if confirmed else 'off'}."
-            )
+            reply = await self._settings_request(client, codec, request, _is_answer_of_kind(CONFIG_CMD_WRITE_REPLY))
+            accepted = parse_config_ack_000a(reply) if reply is not None else None
+            if reply is None or accepted is None:
+                # It may have been taken all the same: what the strap holds now is not known
+                self._forget_setting(number, code)
+                raise HomeAssistantError(f"The strap did not acknowledge the change to {name}.")
+            if not accepted:
+                raise HomeAssistantError(
+                    f"The strap did not accept the change to {name} (it answered {reply.hex(' ')})."
+                )
+            confirmed = await self._read_one_setting(client, codec, number, code)
+            if confirmed is not None and confirmed.value != value:
+                # A late answer to an earlier read would say the same: asked once more
+                confirmed = await self._read_one_setting(client, codec, number, code)
+            if confirmed is None:
+                # Written, but what the strap holds now is not known
+                self._forget_setting(number, code)
+                raise HomeAssistantError(f"The strap acknowledged the change, but {name} could not be read back.")
+            if confirmed.value != value:
+                raise HomeAssistantError(f"The strap acknowledged the change, but kept its old setting for {name}.")
 
     async def async_read_strap_settings(self) -> dict[str, Any]:
         """Protocol-research helper: every group of settings the strap lists, as it answers them. It only reads."""
@@ -1870,10 +1988,10 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
     async def _read_all_settings(self, client: BleakClient, codec: ZeppChunkCodec) -> dict[str, Any]:
         """Ask for the groups, then read each one whole, without constraints and with them."""
-        if ENDPOINT_CONFIG not in self._listed_endpoints:
+        if not await self._lists_settings(client):
             raise HomeAssistantError("The strap's service directory lists no settings endpoint (0x000A).")
         listed = await self._settings_request(
-            client, codec, build_config_capabilities_000a(), CONFIG_CMD_CAPABILITIES_REPLY
+            client, codec, build_config_capabilities_000a(), _is_answer_of_kind(CONFIG_CMD_CAPABILITIES_REPLY)
         )
         numbers = parse_config_capabilities_000a(listed) if listed is not None else None
         if listed is None or numbers is None:
@@ -1885,9 +2003,14 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     client,
                     codec,
                     build_config_read_000a(number, with_constraints=with_constraints),
-                    CONFIG_CMD_READ_REPLY,
+                    _is_settings_of(number, (), with_constraints),
                 )
                 for with_constraints in (False, True)
             ]
             groups.append(_describe_settings_group(number, *answers))
-        return {"firmware": self.state.fw_version, "groups_hex": listed.hex(), "groups": groups}
+        return {
+            "note": _SETTINGS_ARE_PERSONAL,
+            "firmware": self.state.fw_version,
+            "groups_hex": listed.hex(),
+            "groups": groups,
+        }

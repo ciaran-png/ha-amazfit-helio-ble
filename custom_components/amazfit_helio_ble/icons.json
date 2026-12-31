@@ -1,4 +1,52 @@
 {
+  "entity": {
+    "select": {
+      "heart_rate_interval": {
+        "default": "mdi:timer-cog-outline"
+      },
+      "high_heart_rate_alert": {
+        "default": "mdi:heart-plus-outline"
+      },
+      "low_heart_rate_alert": {
+        "default": "mdi:heart-minus-outline"
+      },
+      "low_blood_oxygen_alert": {
+        "default": "mdi:water-alert"
+      }
+    },
+    "switch": {
+      "blood_oxygen_monitoring": {
+        "default": "mdi:water-check"
+      },
+      "sleep_breathing_monitoring": {
+        "default": "mdi:lungs"
+      },
+      "high_accuracy_sleep": {
+        "default": "mdi:sleep"
+      },
+      "stress_monitoring": {
+        "default": "mdi:head-heart-outline"
+      },
+      "activity_heart_rate": {
+        "default": "mdi:run-fast"
+      },
+      "heart_health_monitoring": {
+        "default": "mdi:heart-cog"
+      },
+      "heart_health_quiet_in_sleep": {
+        "default": "mdi:bell-sleep-outline"
+      },
+      "relaxation_reminder": {
+        "default": "mdi:meditation"
+      },
+      "inactivity_reminder": {
+        "default": "mdi:seat-recline-normal"
+      },
+      "activity_detection": {
+        "default": "mdi:motion-sensor"
+      }
+    }
+  },
   "services": {
     "dump_sensor_log": {
       "service": "mdi:database-export-outline"

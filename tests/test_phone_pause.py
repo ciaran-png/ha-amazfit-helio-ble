@@ -227,9 +227,10 @@ async def test_the_switch_and_the_button_beside_it(timers: Timers) -> None:
 async def test_only_with_a_key_there_is_something_to_let_go_of(key: bytes | None) -> None:
     coord, added = _coordinator(), []
     coord._auth_key = key
-    entry = SimpleNamespace(entry_id="one")
+    coord.async_add_listener = MagicMock()
+    entry = SimpleNamespace(entry_id="one", async_on_unload=MagicMock())
     await switch.async_setup_entry(SimpleNamespace(data={DOMAIN: {"one": coord}}), entry, added.extend)
-    with_a_key = [switch.HelioPhonePauseSwitch, switch.HelioBloodOxygenMonitoringSwitch]
+    with_a_key = [switch.HelioPhonePauseSwitch]
     assert [type(entity) for entity in added] == [switch.HelioContinuousHeartRateSwitch] + with_a_key * bool(key)
 
 

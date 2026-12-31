@@ -345,6 +345,76 @@
       },
       "blood_oxygen_monitoring": {
         "name": "Blood Oxygen Monitoring"
+      },
+      "sleep_breathing_monitoring": {
+        "name": "Sleep Breathing Monitoring"
+      },
+      "high_accuracy_sleep": {
+        "name": "High Accuracy Sleep Monitoring"
+      },
+      "stress_monitoring": {
+        "name": "Stress Monitoring"
+      },
+      "activity_heart_rate": {
+        "name": "Activity Heart Rate Monitoring"
+      },
+      "heart_health_monitoring": {
+        "name": "Heart Health Monitoring"
+      },
+      "heart_health_quiet_in_sleep": {
+        "name": "Heart Health Quiet in Sleep"
+      },
+      "relaxation_reminder": {
+        "name": "Relaxation Reminder"
+      },
+      "inactivity_reminder": {
+        "name": "Inactivity Reminder"
+      },
+      "activity_detection": {
+        "name": "Automatic Activity Detection"
+      }
+    },
+    "select": {
+      "heart_rate_interval": {
+        "name": "All-Day Heart Rate Interval",
+        "state": {
+          "continuous": "Continuous",
+          "every_minute": "Every minute",
+          "every_5_minutes": "Every 5 minutes",
+          "every_10_minutes": "Every 10 minutes",
+          "every_30_minutes": "Every 30 minutes",
+          "off": "Off"
+        }
+      },
+      "high_heart_rate_alert": {
+        "name": "High Heart Rate Alert",
+        "state": {
+          "off": "Off",
+          "above_100": "Above 100 bpm",
+          "above_110": "Above 110 bpm",
+          "above_120": "Above 120 bpm",
+          "above_130": "Above 130 bpm",
+          "above_140": "Above 140 bpm",
+          "above_150": "Above 150 bpm"
+        }
+      },
+      "low_heart_rate_alert": {
+        "name": "Low Heart Rate Alert",
+        "state": {
+          "off": "Off",
+          "below_40": "Below 40 bpm",
+          "below_45": "Below 45 bpm",
+          "below_50": "Below 50 bpm"
+        }
+      },
+      "low_blood_oxygen_alert": {
+        "name": "Low Blood Oxygen Alert",
+        "state": {
+          "off": "Off",
+          "below_80": "Below 80 %",
+          "below_85": "Below 85 %",
+          "below_90": "Below 90 %"
+        }
       }
     }
   },
@@ -373,7 +443,7 @@
     },
     "read_strap_settings": {
       "name": "Read strap settings",
-      "description": "Reads the settings the strap keeps, group by group, and returns each one with its code, type, value and allowed values, and with its name where that is known. It only reads: nothing on the strap is changed. For protocol research and bug reports, for example to show what a strap with another firmware version has. Needs the strap's key. With the Continuous 1 Hz Stream off it connects for a moment."
+      "description": "Reads the settings the strap keeps, group by group, and returns each one with its code, type, value and allowed values, and with its name where that is known. It only reads: nothing on the strap is changed. For protocol research and bug reports, for example to show what a strap with another firmware version has. The answer holds personal settings such as your goals and heart rate zones: look through it before you share it. Needs the strap's key. With the Continuous 1 Hz Stream off it connects for a moment."
     }
   },
   "selector": {
