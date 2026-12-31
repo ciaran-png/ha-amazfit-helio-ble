@@ -754,6 +754,27 @@ async def test_the_live_stream_asks_again_only_while_it_does_not_know(impatient)
     assert strap.requests == [READ_HEALTH] and _oxygen(coord).available
 
 
+async def test_a_refusal_is_not_the_last_word_for_the_whole_live_session() -> None:
+    coord, strap = _coordinator(live=True)
+    _streaming(coord)
+    strap.instead[READ_HEALTH] = b"\x04\x02"  # made up: refused once
+    await coord._async_update_data()
+    assert not _oxygen(coord).available
+    strap.instead.clear()
+    await coord._async_update_data()
+    assert strap.requests == [*READ_BOTH, READ_HEALTH] and _oxygen(coord).available
+
+
+async def test_a_group_that_is_always_refused_is_soon_left_alone() -> None:
+    coord, strap = _coordinator(live=True)
+    _streaming(coord)
+    strap.instead[READ_WORKOUT] = b"\x04\x02"  # made up: a strap without this group
+    for _ in range(5):
+        await coord._async_update_data()
+    assert strap.requests == [*READ_BOTH, READ_WORKOUT]
+    assert _oxygen(coord).available
+
+
 async def test_a_read_that_fails_does_not_hold_up_the_poll() -> None:
     coord, strap = _coordinator(live=True)
     _streaming(coord)

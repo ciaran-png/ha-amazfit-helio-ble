@@ -1866,7 +1866,8 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         """Read these groups as one step of a session: one request each. If it fails, the session carries on.
 
         A strap whose service directory has no settings endpoint is not asked. One that gives no
-        answer keeps what it said last, and after a few times is only asked now and then.
+        answer keeps what it said last. A group that is not answered for, or refused, a few times in a
+        row is only asked for now and then.
         """
         if ENDPOINT_CONFIG not in self._listed_endpoints:
             return
@@ -1880,8 +1881,12 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                     if client.is_connected:  # otherwise it could not have answered
                         self._settings_misses = {**self._settings_misses, number: (misses + 1, time.monotonic())}
                     return
-                self._settings_misses = {n: m for n, m in self._settings_misses.items() if n != number}
-                self._settings_answered |= {number}
+                if group.announced:
+                    self._settings_misses = {n: m for n, m in self._settings_misses.items() if n != number}
+                    self._settings_answered |= {number}
+                else:
+                    # Refused, or no such group: the live stream asks again, but not at every poll
+                    self._settings_misses = {**self._settings_misses, number: (misses + 1, time.monotonic())}
                 found = {setting.code: setting for setting in group.settings}
                 missing = [code for g, code in WRITABLE_SETTINGS if g == number and code not in found]
                 if group.undecoded and missing:
