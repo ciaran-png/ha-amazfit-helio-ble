@@ -1,7 +1,7 @@
 """The blood oxygen log: decoding, and that it is read only for an enabled sensor.
 
 The record layout is the one in a log a user shared from a strap with firmware 3.27.0.1: one
-version byte, then 65-byte records. The times here are made up.
+version byte, then 65-byte records. The times here are made up, unless a test says otherwise.
 """
 from __future__ import annotations
 
@@ -63,6 +63,16 @@ def test_the_shared_layout_is_decoded() -> None:
         (int((t + 10 * MINUTE).timestamp()), 94),
         (int((t + 15 * MINUTE).timestamp()), 96),
     ]
+
+
+def test_the_first_readings_of_firmware_3_3_6_5_have_that_layout_too() -> None:
+    # As the strap sent them, soon after its blood oxygen monitoring was switched on
+    readings = ("9be2356b 60 60 60", "c7e3356b 61 61 60", "4be7356b 61 61 56")
+    log = b"\x02" + b"".join(bytes.fromhex(r).ljust(65, b"\x00") for r in readings)
+    decoded = pr.parse_blood_oxygen_25(log)
+    assert [percent for _, percent in decoded] == [96, 97, 97]
+    first, second, third = (ts for ts, _ in decoded)
+    assert (second - first, third - second) == (300, 900)
 
 
 def test_the_top_bit_is_a_flag_and_not_part_of_the_reading() -> None:
