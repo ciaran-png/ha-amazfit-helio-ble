@@ -149,8 +149,90 @@ Sending `03` on `Endpoint 0x0000` returns `28` endpoints on the Helio Strap (`A2
   - **`dtype = 0x38` (`8 bytes`): breathing rate during sleep.** `uint32` time, `int8` UTC offset in quarter hours, `uint8` breaths per minute, two unidentified bytes. 98 % of 604 records fell in minutes the per-minute log flags asleep.
   - **`dtype = 0x49` (`6 bytes`): HRV during sleep.** `uint32` time, `int8` UTC offset, `uint8` value. Same share asleep. The record carries no unit; the integration labels it milliseconds, the unit HRV is normally given in.
   - **`dtype = 0x3A` (`6 bytes`): resting heart rate,** same layout as `0x49`. Its newest value equals the baseline from `0x0022`, which is what the integration shows.
-  - **`dtype = 0x25` (`1 version byte, then 65 bytes`): blood oxygen readings.** The version byte is `2`. Each record is a `uint32` time (seconds since 1970, UTC), then the reading in percent at byte `4` with its top bit as a flag, then 60 more bytes. This log was empty on the development strap (`FW 3.3.6.5`). The layout is from a 72-hour log shared from a strap with `FW 3.27.0.1`: it announced `24,311` bytes (`1 + 374 × 65`), and the three records shared began `5e 5c 5e`, `5e 5d 5e` and `60 5e 60` after the time (94, 94 and 96 %), ten and five minutes apart, with zeros after that. What the two bytes after the reading hold is not known. The integration shows the newest reading, and only reads this log while its sensor is enabled.
+  - **`dtype = 0x25` (`1 version byte, then 65 bytes`): blood oxygen readings.** The version byte is `2`. Each record is a `uint32` time (seconds since 1970, UTC), then the reading in percent at byte `4` with its top bit as a flag, then 60 more bytes. This log was empty on the development strap (`FW 3.3.6.5`), whose all-day blood oxygen monitoring was off (section 6.7). The layout is from a 72-hour log shared from a strap with `FW 3.27.0.1`: it announced `24,311` bytes (`1 + 374 × 65`), and the three records shared began `5e 5c 5e`, `5e 5d 5e` and `60 5e 60` after the time (94, 94 and 96 %), ten and five minutes apart, with zeros after that. What the two bytes after the reading hold is not known. The integration shows the newest reading, and only reads this log while its sensor is enabled.
   - **`dtype = 0x26` (`1 version byte, then 30 bytes`): blood oxygen during sleep.** `uint32` time, then the reading at byte `4`. All 44 records in three weeks were identical apart from the time (`64 40 64 64 ...`), so this log is not used. The three records shared from the `FW 3.27.0.1` strap, half an hour apart, held the same bytes; its owner reports that the log varies elsewhere.
   - **Present but not decoded:** `0x0D` (`204-byte` records of mostly `float32` values, one a day, stamped 23:59), `0x3B` (one protobuf message of about `1.2 kB` for the current day), `0x4A` (`1448 bytes` a day: an 8-byte header, then one byte per minute, all but two of them zero on this strap) and `0x2C` (announced 60,880 bytes for three days and never sent its closing reply).
   - **Every `dtype` was asked once.** The strap answers the start command with `10 01 01` for `0x01`, `0x02`, `0x08`, `0x0B`, `0x0D`, `0x11`–`0x13`, `0x1E`, `0x25`–`0x27`, `0x2C`, `0x2E`–`0x30`, `0x34`–`0x3B`, `0x3D`–`0x40`, `0x42`, `0x46`–`0x4C` and `0x52`, and with `10 01 03` for every other value (`0x05`–`0x07` were not asked). Of the known ones, `0x02`, `0x08`, `0x0B`, `0x11`, `0x12`, `0x1E`, `0x25`, `0x27`, `0x2F`, `0x30`, `0x34`–`0x37`, `0x39`, `0x3D`–`0x40`, `0x42`, `0x46`, `0x47`, `0x4B` and `0x52` held nothing over three days of ordinary wear.
   - The layouts of `0x25`, `0x26`, `0x2E`, `0x38`, `0x3A`, `0x48` and `0x49` agree with the ones [Gadgetbridge](https://codeberg.org/Freeyourgadget/Gadgetbridge) documents for related devices.
+
+### 6.7 `Endpoint 0x000A` — The Strap's Settings (`Encrypted`)
+
+The strap keeps its settings in groups, and each group has a version. The layout of this service is the one [Gadgetbridge](https://gadgetbridge.org) describes (`ZeppOsConfigService`). The exchanges below are what a Helio Strap with `FW 3.3.6.5` answered over an authenticated session.
+
+- **Groups:** `01` → `02 03 05 00 0b 08 09 0a`. `02` marks the answer, `05` is the number of groups, and the groups are `0x00`, `0x0B`, `0x08`, `0x09` and `0x0A`. The second byte (`03`) is not interpreted here.
+- **Read:** `03 <constraints 0|1> <group> <count> <code>...`. A count of `0` asks for every setting of the group. The answer is `04 <status, 01 = ok> <group> <group version> <constraints included 0|1> <count>`, then `<code> <type> <value>` for each setting.
+  - `03 00 08 02 31 32` → `04 01 08 03 00 02 31 0b 00 32 10 00`: group `0x08`, version `3`, two settings, `0x31` a bool that is false and `0x32` a byte that is `0`.
+  - `03 00 08 02 04 31` → `04 01 08 03 00 02 04 0b 00 31 0b 01` (`0x31` was on by then).
+- **Types.** Numbers are little-endian. With constraints, the allowed values follow each value:
+
+  | Type | Value | With constraints |
+  |---|---|---|
+  | `0x0B` bool | 1 byte | nothing more |
+  | `0x10` byte | 1 byte | a count byte, then that many allowed values |
+  | `0x01` short | 2 bytes | the lowest and the highest value, 2 bytes each |
+  | `0x03` int | 4 bytes | the lowest and the highest value, 4 bytes each |
+  | `0x30` time | an hour byte and a minute byte | nothing more |
+  | `0x02` short list | a count byte, then that many shorts | not seen |
+  | `0x11` byte list | a count byte, then that many bytes (seen with a count of `0` only) | not seen |
+
+  Gadgetbridge also names `0x20` (a string, UTF-8 and NUL-terminated), `0x21` (a string list) and `0x40` (a timestamp). This strap sent none of them, and none with the type `0x50`. The integration decodes the seven types in the table and a string without constraints, and stops at the first setting it cannot decode.
+- **Write:** `05 <group> <group version> 00 <count>`, then `<code> <type> <value>` for each setting. What the byte after the version stands for is not known. The strap answers `06 <status>`, and `06 01` means it accepted the change.
+  - `05 08 03 00 01 31 0b 01` → `06 01`. The read after it, `03 00 08 02 31 32`, answered `04 01 08 03 00 02 31 0b 01 32 10 00`.
+- **What the integration sends.** At the start of a session it reads `0x31` with the request `03 00 08 02 31 32`. For the `Blood Oxygen Monitoring` switch it reads the same again, writes `0x31` with the group version from that answer, and reads once more. Anything but `06 01` followed by the new value is reported as a failure. No other setting is written. The `amazfit_helio_ble.read_strap_settings` action asks for the groups and reads each one with and without constraints; it writes nothing.
+
+**Group `0x08`, health, version `3`.** The whole group without constraints (`03 00 08 00`, with `0x31` still off) and with them (`03 01 08 00`, with `0x31` on), 31 settings each:
+
+```text
+04010803001f0110fe021000031000040b00830b01110b01120b01130b01140b00150b00160b01170b00181001310b00321000410b014230080043301500440b0145300c0046300e00510b015203401f000053012c015403580200005501e00156010c0057011e00711000210b00220b00
+04010803011f0110fe0600fe01050a1e0210000700646e78828c960310000400282d32040b00830b01110b01120b01130b01140b00150b00160b01170b00181001060001050a0f1e310b01321000040050555a410b014230080043301500440b0145300c0046300e00510b015203401f0000d00700003075000053012c01c800b80b54035802000058020000a08c00005501e0010000a00556010c000600100057011e0005005a00711000020001210b00220b00
+```
+
+| Code | Type | Value | Allowed | Name, from Gadgetbridge |
+|---|---|---|---|---|
+| `0x01` | byte | `254` | `0`, `254`, `1`, `5`, `10`, `30` | heart rate all-day monitoring |
+| `0x02` | byte | `0` | `0`, `100`, `110`, `120`, `130`, `140`, `150` | high heart rate alert |
+| `0x03` | byte | `0` | `0`, `40`, `45`, `50` | low heart rate alert |
+| `0x04` | bool | false | | activity heart rate monitoring |
+| `0x83` | bool | true | | not identified |
+| `0x11` | bool | true | | high-accuracy sleep monitoring |
+| `0x12` | bool | true | | sleep breathing quality monitoring |
+| `0x13` | bool | true | | stress monitoring |
+| `0x14` | bool | false | | relaxation reminder |
+| `0x15` | bool | false | | not identified |
+| `0x16` | bool | true | | not identified |
+| `0x17` | bool | false | | not identified |
+| `0x18` | byte | `1` | `0`, `1`, `5`, `10`, `15`, `30` | not identified |
+| `0x31` | bool | false in the first answer, true in the second | | SpO2 all-day monitoring |
+| `0x32` | byte | `0` | `0`, `80`, `85`, `90` | SpO2 low alert |
+| `0x41` | bool | true | | inactivity warnings |
+| `0x42` | time | 08:00 | | inactivity warnings |
+| `0x43` | time | 21:00 | | inactivity warnings |
+| `0x44` | bool | true | | inactivity warnings |
+| `0x45` | time | 12:00 | | inactivity warnings |
+| `0x46` | time | 14:00 | | inactivity warnings |
+| `0x51` | bool | true | | goals |
+| `0x52` | int | `8000` | `2000` to `30000` | goals |
+| `0x53` | short | `300` | `200` to `3000` | goals |
+| `0x54` | int | `600` | `600` to `36000` | goals |
+| `0x55` | short | `480` | `0` to `1440` | goals |
+| `0x56` | short | `12` | `6` to `16` | goals |
+| `0x57` | short | `30` | `5` to `90` | goals |
+| `0x71` | byte | `0` | `0`, `1` | not identified |
+| `0x21` | bool | false | | not identified |
+| `0x22` | bool | false | | not identified |
+
+`0x41` to `0x46` and `0x51` to `0x57` are named as families only; which one is which is not set down here.
+
+**The other groups,** each read whole without constraints. None of their settings is identified here:
+
+```text
+03 00 09 00 → 04010901000b0410010502065000640078008c00a000b4000602066200760089009d00b100c50007014100201000300b0031301100401100421001501000511000
+03 00 0a 00 → 04010a010003090b012c0b012d0b00
+03 00 0b 00 → 04010b010003010b00020b00030b00
+03 00 00 00 → 0401000100030b0b010c0b00100b01
+```
+
+- `0x09`, version `1`, 11 settings: `0x04` byte `1`; `0x05` short list `80, 100, 120, 140, 160, 180`; `0x06` short list `98, 118, 137, 157, 177, 197`; `0x07` short `65`; `0x20` byte `0`; `0x30` bool false; `0x31` time 17:00; `0x40` an empty byte list; `0x42` byte `1`; `0x50` byte `0`; `0x51` byte `0`.
+- `0x0A`, version `1`: `0x09` true, `0x2C` true, `0x2D` false.
+- `0x0B`, version `1`: `0x01`, `0x02` and `0x03`, all false.
+- `0x00`, version `1`: `0x0B` true, `0x0C` false, `0x10` true.

@@ -13,6 +13,7 @@ Implements:
      including per-handle XOR AES-128-ECB payload encryption + 32-bit sequence + IEEE CRC-32.
   4. Endpoint codecs:
      - 0x0000: Service directory discovery
+     - 0x000A: The strap's settings: reading a group of them, and changing one
      - 0x0016: 32-bit steps, distance (m), and active calories (kcal)
      - 0x001A: Silent wrist haptic vibration control
      - 0x001D: Heart rate control & real-time sleep/wake state push (0x06 0x01 asleep, 0x06 0x00 awake)
@@ -24,6 +25,7 @@ Implements:
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 import datetime as dt
 import logging
@@ -66,6 +68,7 @@ UUID_CHAR_CHUNKED_READ = "00000017-0000-3512-2118-0009af100700"
 
 # Zepp OS multiplexed endpoints
 ENDPOINT_SERVICES = 0x0000
+ENDPOINT_CONFIG = 0x000A
 ENDPOINT_STEPS = 0x0016
 ENDPOINT_FIND_DEVICE = 0x001A
 ENDPOINT_HEART_RATE = 0x001D
@@ -76,6 +79,7 @@ ENDPOINT_AUTH = 0x0082
 
 KNOWN_ENDPOINT_NAMES: dict[int, str] = {
     0x0000: "services_directory",
+    0x000A: "strap_settings",
     0x0016: "steps_distance_calories",
     0x001A: "find_device_haptic",
     0x001D: "heart_rate_and_sleep_events",
@@ -921,7 +925,8 @@ def parse_sleep_hrv_49(stream_bytes: bytes) -> list[tuple[int, int]]:
     return _parse_timed_values(stream_bytes, 6, 1, 254)
 
 
-# The blood oxygen log. Empty on FW 3.3.6.5; its layout is from a log shared from FW 3.27.0.1.
+# The blood oxygen log. Empty on FW 3.3.6.5 while the strap's all-day monitoring was off; its layout is from a log
+# shared from FW 3.27.0.1.
 FETCH_BLOOD_OXYGEN = 0x25
 BLOOD_OXYGEN_RECORD_SIZE = 65
 BLOOD_OXYGEN_LOG_VERSION = 2
@@ -973,3 +978,232 @@ def parse_sleep_event_001d(payload: bytes) -> bool | None:
 def build_find_band_001a(vibrate: bool) -> bytes:
     """Build Endpoint 0x001A wrist haptic vibration start (0x03) or stop (0x06) payload."""
     return bytes([0x03 if vibrate else 0x06])
+
+
+# ---------------------------------------------------------------------------
+# 6. Zepp OS Endpoint 0x000A: the strap's settings
+#    The layout of this service is the one the Gadgetbridge project describes (ZeppOsConfigService).
+#    What a Helio Strap with FW 3.3.6.5 answered is in docs/01-WIRE-PROTOCOL-SPEC.md, section 6.7.
+# ---------------------------------------------------------------------------
+CONFIG_CMD_CAPABILITIES = 0x01
+CONFIG_CMD_CAPABILITIES_REPLY = 0x02
+CONFIG_CMD_READ = 0x03
+CONFIG_CMD_READ_REPLY = 0x04
+CONFIG_CMD_WRITE = 0x05
+CONFIG_CMD_WRITE_REPLY = 0x06
+CONFIG_STATUS_OK = 0x01
+
+# Value types. The strap sent bool, byte, short, int, time, short list and byte list. A string was
+# not seen, and how a string list or a timestamp is laid out is not known here: they are only named.
+CONFIG_TYPE_SHORT = 0x01
+CONFIG_TYPE_SHORT_LIST = 0x02
+CONFIG_TYPE_INT = 0x03
+CONFIG_TYPE_BOOL = 0x0B
+CONFIG_TYPE_BYTE = 0x10
+CONFIG_TYPE_BYTE_LIST = 0x11
+CONFIG_TYPE_STRING = 0x20
+CONFIG_TYPE_STRING_LIST = 0x21
+CONFIG_TYPE_TIME = 0x30
+CONFIG_TYPE_TIMESTAMP = 0x40
+
+CONFIG_TYPE_NAMES: dict[int, str] = {
+    CONFIG_TYPE_SHORT: "short",
+    CONFIG_TYPE_SHORT_LIST: "short_list",
+    CONFIG_TYPE_INT: "int",
+    CONFIG_TYPE_BOOL: "bool",
+    CONFIG_TYPE_BYTE: "byte",
+    CONFIG_TYPE_BYTE_LIST: "byte_list",
+    CONFIG_TYPE_STRING: "string",
+    CONFIG_TYPE_STRING_LIST: "string_list",
+    CONFIG_TYPE_TIME: "time",
+    CONFIG_TYPE_TIMESTAMP: "timestamp",
+}
+
+CONFIG_GROUP_HEALTH = 0x08
+CONFIG_GROUP_NAMES: dict[int, str] = {CONFIG_GROUP_HEALTH: "health"}
+
+HEALTH_SPO2_ALL_DAY_MONITORING = 0x31
+HEALTH_SPO2_LOW_ALERT = 0x32
+
+# The settings Gadgetbridge names, by group. 0x41 to 0x46 and 0x51 to 0x57 are named as families
+# only. On FW 3.3.6.5 the health group also holds 0x15, 0x16, 0x17, 0x18, 0x21, 0x22, 0x71 and
+# 0x83, which are not identified and have no name here.
+CONFIG_SETTING_NAMES: dict[int, dict[int, str]] = {
+    CONFIG_GROUP_HEALTH: {
+        0x01: "heart_rate_all_day_monitoring",
+        0x02: "high_heart_rate_alert",
+        0x03: "low_heart_rate_alert",
+        0x04: "activity_heart_rate_monitoring",
+        0x11: "high_accuracy_sleep_monitoring",
+        0x12: "sleep_breathing_quality_monitoring",
+        0x13: "stress_monitoring",
+        0x14: "relaxation_reminder",
+        HEALTH_SPO2_ALL_DAY_MONITORING: "spo2_all_day_monitoring",
+        HEALTH_SPO2_LOW_ALERT: "spo2_low_alert",
+        **dict.fromkeys(range(0x41, 0x47), "inactivity_warnings"),
+        **dict.fromkeys(range(0x51, 0x58), "goals"),
+    },
+}
+
+# Values of a fixed width, little-endian and unsigned
+_CONFIG_SCALAR_FORMATS: dict[int, str] = {
+    CONFIG_TYPE_BOOL: "<B",
+    CONFIG_TYPE_BYTE: "<B",
+    CONFIG_TYPE_SHORT: "<H",
+    CONFIG_TYPE_INT: "<I",
+}
+
+
+@dataclass(frozen=True)
+class ZeppSetting:
+    """One setting as the strap answered it. A time is "HH:MM", a list a tuple of numbers."""
+
+    code: int
+    type: int
+    value: bool | int | str | tuple[int, ...]
+    # Only in an answer with constraints: the values a byte may take, the range of a short or an int
+    allowed: tuple[int, ...] | None = None
+    minimum: int | None = None
+    maximum: int | None = None
+
+
+@dataclass(frozen=True)
+class ZeppSettingsGroup:
+    """The answer to a read of one group: the settings that were decoded, and what was not."""
+
+    group: int
+    version: int
+    with_constraints: bool
+    # How many settings the strap announced
+    announced: int
+    settings: tuple[ZeppSetting, ...]
+    # The answer from the first setting that could not be decoded on; empty when all were
+    undecoded: bytes = b""
+
+    @property
+    def complete(self) -> bool:
+        return len(self.settings) == self.announced and not self.undecoded
+
+    def get(self, code: int) -> ZeppSetting | None:
+        return next((setting for setting in self.settings if setting.code == code), None)
+
+
+def build_config_capabilities_000a() -> bytes:
+    """Build the Endpoint 0x000A request for the groups of settings the strap has."""
+    return bytes([CONFIG_CMD_CAPABILITIES])
+
+
+def parse_config_capabilities_000a(payload: bytes) -> tuple[int, ...] | None:
+    """Decode `02 <byte> <count> <group>...` into the groups. The second byte is not interpreted."""
+    if len(payload) < 3 or payload[0] != CONFIG_CMD_CAPABILITIES_REPLY:
+        return None
+    return tuple(payload[3 : 3 + payload[2]])
+
+
+def build_config_read_000a(group: int, codes: Sequence[int] = (), *, with_constraints: bool = False) -> bytes:
+    """Build `03 <constraints 0|1> <group> <count> <code>...`; without codes, every setting of the group."""
+    return bytes([CONFIG_CMD_READ, int(with_constraints), group, len(codes), *codes])
+
+
+def build_config_write_000a(group: int, version: int, settings: Sequence[tuple[int, int, int]]) -> bytes:
+    """Build `05 <group> <version> 00 <count>`, then `<code> <type> <value>` for each setting.
+
+    `version` is the group's version from the strap's own answer to a read. Only a value of a
+    fixed width can be written (bool, byte, short, int), and only a bool has been sent to a strap.
+    What the byte after the version stands for is not known; it is sent as 0.
+    """
+    out = bytearray([CONFIG_CMD_WRITE, group, version, 0x00, len(settings)])
+    for code, kind, value in settings:
+        fmt = _CONFIG_SCALAR_FORMATS.get(kind)
+        if fmt is None:
+            raise ValueError(f"A setting of type 0x{kind:02X} cannot be written")
+        number = int(bool(value)) if kind == CONFIG_TYPE_BOOL else int(value)
+        try:
+            out += bytes([code, kind]) + struct.pack(fmt, number)
+        except struct.error as err:
+            raise ValueError(f"{value!r} does not fit a setting of type 0x{kind:02X}") from err
+    return bytes(out)
+
+
+def parse_config_ack_000a(payload: bytes) -> bool | None:
+    """Decode the answer to a write, `06 <status>`: whether the strap accepted it. None if it is no such answer."""
+    if len(payload) < 2 or payload[0] != CONFIG_CMD_WRITE_REPLY:
+        return None
+    return payload[1] == CONFIG_STATUS_OK
+
+
+def _config_list(data: bytes, idx: int, fmt: str) -> tuple[tuple[int, ...], int]:
+    """A count byte, then that many values: the values and where they end. struct.error if cut short."""
+    count = struct.unpack_from("<B", data, idx)[0]
+    values = struct.unpack_from(f"<{count}{fmt[1]}", data, idx + 1)
+    return values, idx + 1 + count * struct.calcsize(fmt)
+
+
+def _parse_config_setting(data: bytes, idx: int, with_constraints: bool) -> tuple[ZeppSetting, int] | None:
+    """Decode the setting that starts at `idx`: the setting, and where the next one starts.
+
+    None for a setting that is cut short, of a type that is not known, or in a form whose layout
+    is not known: a list or a string that comes with constraints.
+    """
+    if idx + 2 > len(data):
+        return None
+    code, kind = data[idx], data[idx + 1]
+    idx += 2
+    value: bool | int | str | tuple[int, ...]
+    allowed: tuple[int, ...] | None = None
+    minimum = maximum = None
+    fmt = _CONFIG_SCALAR_FORMATS.get(kind)
+    try:
+        if fmt is not None:
+            size = struct.calcsize(fmt)
+            value = struct.unpack_from(fmt, data, idx)[0]
+            idx += size
+            if kind == CONFIG_TYPE_BOOL:
+                value = value != 0
+            elif with_constraints and kind == CONFIG_TYPE_BYTE:
+                allowed, idx = _config_list(data, idx, fmt)
+            elif with_constraints:
+                minimum, maximum = struct.unpack_from(fmt + fmt[1], data, idx)
+                idx += 2 * size
+        elif kind == CONFIG_TYPE_TIME:
+            hour, minute = struct.unpack_from("<BB", data, idx)
+            value = f"{hour:02d}:{minute:02d}"
+            idx += 2
+        elif with_constraints:
+            return None
+        elif kind == CONFIG_TYPE_SHORT_LIST:
+            value, idx = _config_list(data, idx, "<H")
+        elif kind == CONFIG_TYPE_BYTE_LIST:
+            value, idx = _config_list(data, idx, "<B")
+        elif kind == CONFIG_TYPE_STRING:
+            end = data.index(0, idx)
+            value = data[idx:end].decode("utf-8", errors="replace")
+            idx = end + 1
+        else:
+            return None
+    except (struct.error, ValueError):
+        return None
+    return ZeppSetting(code, kind, value, allowed, minimum, maximum), idx
+
+
+def parse_config_response_000a(payload: bytes) -> ZeppSettingsGroup | None:
+    """Decode the answer to a read: `04 <status> <group> <version> <constraints 0|1> <count>`, then the settings.
+
+    Each setting is `<code> <type> <value>`. With constraints a byte is followed by a count and
+    its allowed values, a short or an int by its lowest and its highest value; a bool and a time
+    have none. None for anything that is not an answer with status 1. Decoding stops at the first
+    setting that is cut short or whose type or form is not known: the settings before it are
+    returned, and the rest of the answer is kept in `undecoded`.
+    """
+    if len(payload) < 6 or payload[0] != CONFIG_CMD_READ_REPLY or payload[1] != CONFIG_STATUS_OK:
+        return None
+    group, version, constraints, announced = payload[2:6]
+    settings: list[ZeppSetting] = []
+    idx = 6
+    while constraints in (0, 1) and len(settings) < announced:
+        parsed = _parse_config_setting(payload, idx, constraints == 1)
+        if parsed is None:
+            break
+        setting, idx = parsed
+        settings.append(setting)
+    return ZeppSettingsGroup(group, version, constraints == 1, announced, tuple(settings), payload[idx:])
