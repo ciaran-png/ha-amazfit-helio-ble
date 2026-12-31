@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0, 2026-12-30
+
+- **New switch: Blood Oxygen Monitoring.** The strap takes blood oxygen readings through the day only while its own monitoring setting is on. On the strap this was developed on it was off, and that strap's blood oxygen log was empty. The switch shows the strap's setting and changes it. For readings, turn it on, then enable the `Blood Oxygen` sensor. Expect more battery use on the strap.
+- The setting is read whenever Home Assistant opens a session with the strap: at every sync, or when the live stream connects. A change is written with the group version the strap reported and read back, and you get an error if the strap does not acknowledge it or still reports the old value. The switch is unavailable until the strap has reported the setting, and for a strap that does not have it. With the Continuous 1 Hz Stream off it connects for a moment, as `Vibrate Wrist` does. While `Pause for Phone App` is on it says so instead.
+- **New action: `amazfit_helio_ble.read_strap_settings`,** for protocol research. It lists the settings the strap keeps, each with its code, type, value and allowed values, and its name where that is known. It only reads. If the switch stays unavailable on your strap, the answer of this action in an issue shows what your strap has.
+- Protocol notes: the strap's settings service (endpoint `0x000A`), in the layout the [Gadgetbridge](https://gadgetbridge.org) project describes, with what the strap answered.
+- The messages were run on a Helio Strap (A2445, FW 3.3.6.5) over the integration's own session: the strap acknowledged the change and reported the monitoring on afterwards. The switch and the action are covered by the tests and have not been run on a strap themselves. Whether readings then appear in the log on that firmware is being checked.
+
 ## 0.5.0, 2026-12-29
 
 - **New switch: Pause for Phone App.** The strap takes one connection with its key at a time, so the Zepp app could not sync while Home Assistant had it ([issue 2](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/2)). The switch makes Home Assistant let go at once, also in the middle of a read or of the live stream, and stay away for 15 minutes. Then it turns itself off, and Home Assistant carries on where it was and fills in the minutes in between (`Stress Score` only after a longer gap). It reads the strap's logs without clearing them, so the Zepp app still gets everything.

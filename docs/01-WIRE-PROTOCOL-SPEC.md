@@ -175,10 +175,10 @@ The strap keeps its settings in groups, and each group has a version. The layout
   | `0x02` short list | a count byte, then that many shorts | not seen |
   | `0x11` byte list | a count byte, then that many bytes (seen with a count of `0` only) | not seen |
 
-  Gadgetbridge also names `0x20` (a string, UTF-8 and NUL-terminated), `0x21` (a string list) and `0x40` (a timestamp). This strap sent none of them, and none with the type `0x50`. The integration decodes the seven types in the table and a string without constraints, and stops at the first setting it cannot decode.
+  The layout Gadgetbridge describes has further types, among them `0x20` (a string, UTF-8 and NUL-terminated), `0x21` (a string list) and `0x40` (a timestamp). This strap sent none of them. The integration decodes the seven types in the table and a string without constraints, and stops at the first setting it cannot decode.
 - **Write:** `05 <group> <group version> 00 <count>`, then `<code> <type> <value>` for each setting. What the byte after the version stands for is not known. The strap answers `06 <status>`, and `06 01` means it accepted the change.
   - `05 08 03 00 01 31 0b 01` → `06 01`. The read after it, `03 00 08 02 31 32`, answered `04 01 08 03 00 02 31 0b 01 32 10 00`.
-- **What the integration sends.** At the start of a session it reads `0x31` with the request `03 00 08 02 31 32`. For the `Blood Oxygen Monitoring` switch it reads the same again, writes `0x31` with the group version from that answer, and reads once more. Anything but `06 01` followed by the new value is reported as a failure. No other setting is written. The `amazfit_helio_ble.read_strap_settings` action asks for the groups and reads each one with and without constraints; it writes nothing.
+- **What the integration sends.** When a sync or the live stream opens a session, the integration reads `0x31` with the request `03 00 08 02 31 32`. For the `Blood Oxygen Monitoring` switch it reads the same again, writes `0x31` with the group version from that answer, and reads once more. Anything but `06 01` followed by the new value is reported as a failure. No other setting is written. The `amazfit_helio_ble.read_strap_settings` action asks for the groups and reads each one with and without constraints; it writes nothing.
 
 **Group `0x08`, health, version `3`.** The whole group without constraints (`03 00 08 00`, with `0x31` still off) and with them (`03 01 08 00`, with `0x31` on), 31 settings each:
 

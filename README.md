@@ -25,10 +25,10 @@
 
 ## Highlights
 
-- **35 local entities (32 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI, `0x2A37` RR-interval HRV (`RMSSD ms`) and an experimental Blood Oxygen sensor.
+- **36 local entities (33 enabled by default) read over local Bluetooth, with no subscription:** Live Heart Rate (`bpm`), Resting Heart Rate Baseline, Auto-Stress Score (`1–100`), Daily Exertion Score, 32-bit Steps, Distance (`m`/`ft`), Active Calories (`kcal`), Wrist Movement Intensity, Activity State (`enum`), **Worn on Wrist** detection, **Sleep-Onset / Wake** binary sensor, Battery %, Charging state, Last Charge %, **Silent Wrist Haptic Vibration** (`button`), plus opt-in BLE RSSI, `0x2A37` RR-interval HRV (`RMSSD ms`) and an experimental Blood Oxygen sensor, with a switch for the strap's own blood oxygen monitoring.
 - **Your night, from the strap itself:** sleep score, light, deep, REM and awake minutes, when you fell asleep and woke up, and skin temperature, breathing rate and HRV over the night.
 - **Two flexible operating modes:**
-  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 35 entities, sleep/wake events, and silent wrist haptics.
+  1. **Full Standalone Zepp OS Mode (16-byte `auth_key`, zero phone app required):** Authenticates locally over BLE using **NIST `B-163` (`sect163r2`) Elliptic-Curve Diffie-Hellman + `AES-128-ECB`** (`Endpoint 0x0082`) to unlock all 36 entities, sleep/wake events, and silent wrist haptics.
   2. **Zero-Key Broadcast Mode (no `auth_key` required):** Turn on *Heart Rate Broadcast* in Zepp once and choose **Heart rate and battery only** at setup — Home Assistant reads standard `0x180F` Battery % and streams `0x180D` / `0x2A37` live BPM & RR-interval HRV **simultaneously alongside your phone**.
 - **Battery-conscious polling + on-demand 1 Hz streaming:** Defaults to periodic polling (every 3 minutes) and reads the strap's internal `zlib`-compressed 1-second heart-rate ring buffer (`0x004B` / `0x4C`) non-destructively (`0x03 0x00`) with CRC-32 verification. Flip **`Continuous 1 Hz Stream`** **ON** anytime during workouts, desk sessions, or bedtime for real-time 1 Hz BPM & instant `0x001D` sleep-onset push triggers *(while it is ON, Home Assistant holds the strap and the Zepp app cannot sync: see [Using the Zepp app as well](#using-the-zepp-app-as-well))*.
 - **Keeps recording away from home, and the gap is filled in:** The strap writes one record per minute to its own memory with nothing connected. Back in range, with an `auth_key`, its counters catch up and the minutes Home Assistant missed are written into its history. See [Away from Home Assistant](#away-from-home-assistant).
@@ -127,7 +127,7 @@ Notes:
 
 ---
 
-## Entities (35 Total)
+## Entities (36 Total)
 
 | Entity | Type | Unit / Class | Mode | Description |
 |---|---|---|---|---|
@@ -147,7 +147,8 @@ Notes:
 | `Active Calories` | `sensor` | `kcal` | `auth_key` | 32-bit daily active kilocalories (`0x0016`) |
 | `Movement Intensity` | `sensor` | `0–255` | `auth_key` | Per-minute wrist accelerometer movement index (`0x004B` / `0x01`) |
 | `Skin Temperature` | `sensor` | `°C` (`temperature`) | `auth_key` | Newest minute of the strap's skin temperature log (`0x004B` / `0x2E`); unknown while the strap is off the wrist. Skin on the wrist runs several degrees below body temperature |
-| `Blood Oxygen` | `sensor` | `%` | `auth_key` | **Experimental, disabled by default.** Newest reading of the strap's blood oxygen log (`0x004B` / `0x25`), shown for up to an hour. See [About blood oxygen](#about-blood-oxygen-experimental) |
+| `Blood Oxygen` | `sensor` | `%` | `auth_key` | **Experimental, disabled by default.** Newest reading of the strap's blood oxygen log (`0x004B` / `0x25`), shown for up to an hour. The strap takes readings only while `Blood Oxygen Monitoring` is on. See [About blood oxygen](#about-blood-oxygen-experimental) |
+| `Blood Oxygen Monitoring` | `switch` | config | `auth_key` | The strap's own setting for taking blood oxygen readings through the day (`0x000A`, setting `0x31`). Unavailable until the strap has reported it. See [About blood oxygen](#about-blood-oxygen-experimental) |
 | `Sleep Score` | `sensor` | `1–100` | `auth_key` | The strap's own score for the last night (`0x004B` / `0x48`) |
 | `Sleep Duration` | `sensor` | `min` (`duration`) | `auth_key` | Light, deep and REM sleep of the last night added up; the `stages` attribute lists every stage with its start and end |
 | `Light Sleep`, `Deep Sleep`, `REM Sleep`, `Awake During Sleep` | `sensor` ×4 | `min` (`duration`) | `auth_key` | Minutes per stage in the last night, as the strap analysed it |
@@ -175,10 +176,17 @@ Notes:
 
 ### About blood oxygen (experimental)
 
-- **Off by default.** Open the strap's device page, find `Blood Oxygen` among the disabled entities and enable it. While it is disabled its log is not read, so nothing changes for a strap that does not use it.
-- It shows the strap's newest reading for up to an hour, and is unknown after that. A strap that is not taking blood oxygen readings has an empty log, and the sensor stays unknown.
-- **Not yet run against real readings by the author.** On the strap this was developed on (`FW 3.3.6.5`) the log is empty. The layout comes from a log shared from a strap with `FW 3.27.0.1` in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1), where the readings shared were five and ten minutes apart. If you enable it, a note there on whether it matches the Zepp app is welcome.
+- **The strap measures blood oxygen through the day only while its own monitoring setting is on.** With the setting off, its blood oxygen log stays empty and the `Blood Oxygen` sensor stays unknown.
+- **Turn the setting on with the `Blood Oxygen Monitoring` switch,** on the strap's device page under *Configuration*. The switch shows the strap's own setting and changes it on the strap: Home Assistant reads the setting, writes it, reads it back, and gives an error if the strap did not take the change.
+- **Then enable the `Blood Oxygen` sensor.** It is off by default: find it among the disabled entities on the device page and enable it. While it is disabled its log is not read. It shows the strap's newest reading for up to an hour, and is unknown after that.
+- **Expect more battery use** on the strap while the monitoring is on.
+- **Firmware `3.3.6.5` accepted the setting.** The strap this was developed on acknowledged the change and reported the monitoring on afterwards. Whether readings then appear in its log on that firmware is being checked.
+  <!-- READINGS-CHECK -->
+- **The sensor has not yet been run against real readings by the author.** The layout of the log comes from one shared from a strap with `FW 3.27.0.1` in [issue 1](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/1), where the readings shared were five and ten minutes apart. If you use it, a note there on whether it matches the Zepp app is welcome.
+- **When the switch is unavailable.** It needs the strap's key, and it stays unavailable until the strap has reported the setting, which happens at the first sync. A strap that does not report the setting keeps it unavailable. In that case run the `amazfit_helio_ble.read_strap_settings` action (Developer Tools → Actions) and attach its answer to an issue: it lists the settings your strap has, and it only reads.
+- With the `Continuous 1 Hz Stream` off, the switch connects to the strap for a moment to make the change, as `Vibrate Wrist` does. A change made in the Zepp app shows on the switch the next time Home Assistant connects to the strap.
 - The strap keeps a second blood oxygen log for the night (`0x26`). On the development strap all 44 entries over three weeks were identical, so it is not used.
+- The layout of the strap's settings service is the one the [Gadgetbridge](https://gadgetbridge.org) project describes.
 - A wellness figure, not a medical one.
 
 ## Using the Zepp app as well
@@ -189,7 +197,7 @@ The strap takes one connection with its key at a time. While Home Assistant has 
 2. Sync in the Zepp app. If it does not sync right away, force close the app and open it again ([reported from Android](https://github.com/ciaran-png/ha-amazfit-helio-ble/issues/2)).
 3. After 15 minutes the switch turns itself off and Home Assistant carries on, with the live stream too if it was on. Turn it off earlier if you are done.
 
-Meanwhile `Sync Now` and `Vibrate Wrist` only say that the strap is left to your phone. The Zepp app still gets everything, because Home Assistant reads the strap's logs without clearing them. Afterwards Home Assistant [fills in the minutes it missed](#away-from-home-assistant), with one heart rate a minute. `Stress Score` is only filled in after a gap of half an hour or more.
+Meanwhile `Sync Now`, `Vibrate Wrist` and `Blood Oxygen Monitoring` only say that the strap is left to your phone. The Zepp app still gets everything, because Home Assistant reads the strap's logs without clearing them. Afterwards Home Assistant [fills in the minutes it missed](#away-from-home-assistant), with one heart rate a minute. `Stress Score` is only filled in after a gap of half an hour or more.
 
 - **To sync at a fixed time,** turn the switch on from an automation. The Zepp app still has to sync in those 15 minutes: open it if it does not do so by itself.
 - **Right after setting up, and after updating from a version before 0.4.0,** Home Assistant reads back up to two days and has the strap most of the time for the first 20 minutes or so.
@@ -290,10 +298,11 @@ automation:
 
 ## Protocol Documentation & Security Notes
 
-- [`docs/01-WIRE-PROTOCOL-SPEC.md`](docs/01-WIRE-PROTOCOL-SPEC.md) — Complete wire-protocol specification (`NIST B-163` ECDH `0x0082`, chunked framing, `0x0016` 32-bit activity, `0x0022` IEEE-754 exertion floats, `0x004B/0x01` wearing records, `0x004B/0x13` stress, and `0x004B/0x4C` `zlib` 1-second continuous HR buffer).
+- [`docs/01-WIRE-PROTOCOL-SPEC.md`](docs/01-WIRE-PROTOCOL-SPEC.md) — Complete wire-protocol specification (`NIST B-163` ECDH `0x0082`, chunked framing, `0x0016` 32-bit activity, `0x0022` IEEE-754 exertion floats, `0x004B/0x01` wearing records, `0x004B/0x13` stress, `0x004B/0x4C` `zlib` 1-second continuous HR buffer, and the strap's settings service `0x000A`).
 - [`docs/02-BENCH-CAPTURE-PLAYBOOK.md`](docs/02-BENCH-CAPTURE-PLAYBOOK.md) — Five-stage bench capture & verification methodology.
 - [`tools/helio_ble_probe.py`](tools/helio_ble_probe.py) — Standalone CLI scanner, GATT inspector, `.pklg` dissector, and zero-app authenticated session tester.
 - **`amazfit_helio_ble.dump_sensor_log` action** — Returns a raw run of the strap's per-minute log as hex over the live session, without moving the strap's sync position (Developer Tools → Actions). Attach its output to a bug report when a state looks wrong.
+- **`amazfit_helio_ble.read_strap_settings` action** — Returns the settings the strap keeps, group by group: each with its code, type, value and allowed values, the name where one is known, and the strap's answers as hex. It only reads. It needs an `auth_key`; with the `Continuous 1 Hz Stream` off it connects for a moment. Attach its output to a report about a strap with another firmware version.
 - **`amazfit_helio_ble.reset_bluetooth_cache` action** — Clears the cached Bluetooth service table for the strap and reconnects. Home Assistant and ESPHome Bluetooth proxies cache a device's services per adapter; if a copy is ever stored incomplete, connections through that adapter succeed but the strap's data channel is missing. The integration now detects this ("characteristic not found"), clears the cache and reconnects by itself; the action is the manual version.
 - **Security & privacy notes:**
   - Like all Home Assistant config-entry credentials, an optional `auth_key` is stored inside Home Assistant's local `.storage/core.config_entries` file; protect host backups accordingly.
