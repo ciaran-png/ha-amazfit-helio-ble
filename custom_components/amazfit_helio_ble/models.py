@@ -35,6 +35,7 @@ class HelioStrapState:
     exertion_score: float | None = None
     aerobic_exertion: float | None = None
     anaerobic_exertion: float | None = None
+    week_exertion_score: float | None = None
 
     steps: int | None = None
     distance_m: int | None = None

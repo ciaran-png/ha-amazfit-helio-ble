@@ -211,6 +211,60 @@ def test_parsers_and_hardening_guards() -> None:
     struct.pack_into("<f", ex_105, 58, math.nan)
     assert parse_exertion_summary_0022(bytes(ex_105)) is None
 
+
+# Eight records of a strap's daily exertion log (0x004B / 0x0D), 24 to 30 December, one a day, most at
+# 23:59, and the newest a few minutes into the next day. The strap answers on 0x0022 with such a
+# record behind three more bytes.
+EXERTION_LOG = [
+    bytes.fromhex(record)
+    for record in (
+        "05187c2d6becffffffaf382b3e46c2633c4a42413e6d92e93b4764353a3a520c3fb371203d0000004000ec8b3e000000008b00"
+        "0600000040c90740cdab29433500c4000100cdab29435f61fb42c6b8f7427f5df742da0a7e420cdc544243e98d40001760769d",
+        "0594492f6becffffffaf382b3e46c2633c51e00f396d92e93b4764353a3a520c3fb371203d00c0db3c00000000000000000200"
+        "0000000000c0db3c1b6ffb423300c40002001b6ffb42a2c6f7425e6bf742112f7e42b1015542524d8f40f689343d00175f769d",
+        "05149b306becffffffaf382b3e46c2633c51e00f392f20ab3c4764353a3a520c3fb371203d0000004040ce104000000000a400"
+        "0e000000408d824076efff423100c400030076efff421696ff4209bf8942a22a6b424c6c30415fe3d540a981d44000175d769d",
+        "0594ec316becffffffaf382b3e46c2633c51e00f392f20ab3cda39013e3a520c3fb371203da02d0d40e00a4f40c8f28b41a600"
+        "11000d00d879b74146ba16433200c400040046ba16431596c54253d0b34202383f4289e82f4294c12f429557184200175e769d",
+        "05143e336becffffffaf382b3e46c2633c51e00f392f20ab3cda39013ef0129f3bb371203d0000803f005edb3e000000001f00"
+        "04000000c0e3893fa4bdc7423300c4000500a4bdc742eb0db642f88344427b473542b3203542bdd31d424820c73f00175f769d",
+        "05948f346becffffffaf382b3e46c2633c51e00f392f20ab3cda39013ef0129f3bbd8f4c3c0000803f40e6f93f000000003c00"
+        "0d00000000cf364063c4bb423300c400060063c4bb42440552422bf94242e5d24242efcf2b4219b6b04045187f4000175f769d",
+        "0514e1356becffffff07d1273e46c2633c51e00f392f20ab3cda39013ef0129f3bbd8f4c3c0000803fa003d740313d05422a00"
+        "0f001400207c2242b240ba423200c4000000b240ba42c9ddb3428acdb3424a09aa4239fb5442c4c34f42373b424200175e769d",
+        "058cf0356becffffff07d1273eff62383a51e00f392f20ab3cda39013ef0129f3bbd8f4c3c008c263e00000000000000002600"
+        "00000000008c263e0f31b4423100c40001010f31b442d020b442555eaa422cbc5542ae85504290ff4242004d673e00175d769d",
+    )
+]
+
+
+def test_the_exertion_of_seven_days_follows_from_the_day_before() -> None:
+    """Each day's figure is what the day before said would be left, and what that day added."""
+    answers = [b"\x0d\x00\x05" + record for record in EXERTION_LOG]  # the last two bytes are made up
+    assert {len(answer) for answer in answers} == {105}
+    days = [parse_exertion_summary_0022(answer) for answer in answers]
+    assert [day.week_score for day in days] == [169.671, 125.717, 127.968, 150.728] + [99.87, 93.884, 93.126, 90.096]
+    assert [day.exertion_score for day in days] == [2.122, 0.027, 4.08, 22.934] + [1.077, 2.856, 40.621, 0.163]
+    assert {day.max_hr_bpm for day in days} == {196}
+    assert [day.resting_hr_bpm for day in days] == [53, 51, 49, 50, 51, 51, 50, 49]
+    for before, today, day in zip(EXERTION_LOG, EXERTION_LOG[1:], days[1:], strict=False):
+        will_be_left = struct.unpack_from("<f", before, 73)[0]
+        added, total = struct.unpack_from("<ff", today, 55)
+        assert total == pytest.approx(will_be_left + added, abs=0.0001)
+        assert day.week_score == pytest.approx(total, abs=0.001)
+
+
+def test_the_exertion_of_seven_days_is_left_out_when_the_answer_disagrees_with_itself() -> None:
+    answer = bytearray(b"\x0d\x00\x05" + EXERTION_LOG[-1])
+    struct.pack_into("<f", answer, 72, 50.0)
+    day = parse_exertion_summary_0022(bytes(answer))
+    assert day is not None and day.week_score is None and day.exertion_score == 0.163
+    struct.pack_into("<ff", answer, 58, 0.163, math.nan)
+    struct.pack_into("<f", answer, 72, math.nan)
+    assert parse_exertion_summary_0022(bytes(answer)).week_score is None
+    short = parse_exertion_summary_0022(b"\x0d\x00\x05" + EXERTION_LOG[-1][:69])
+    assert short is not None and short.week_score is None and short.resting_hr_bpm == 49
+
     # Minute records & unknown category fallback -> "unknown" enum option
     mins = parse_minute_records_01(
         bytes.fromhex(

@@ -1319,6 +1319,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                         self.state.exertion_score = ex.exertion_score
                         self.state.aerobic_exertion = ex.aerobic_exertion
                         self.state.anaerobic_exertion = ex.anaerobic_exertion
+                        self.state.week_exertion_score = ex.week_score
                         if ex.resting_hr_bpm is not None:
                             self.state.resting_hr_bpm = ex.resting_hr_bpm
                         if ex.max_hr_bpm is not None:

@@ -657,6 +657,8 @@ class HelioExertionSummary:
     anaerobic_exertion: float
     resting_hr_bpm: int | None
     max_hr_bpm: int | None
+    # The score of the last seven days together
+    week_score: float | None = None
 
 
 def parse_exertion_summary_0022(payload: bytes) -> HelioExertionSummary | None:
@@ -671,12 +673,21 @@ def parse_exertion_summary_0022(payload: bytes) -> HelioExertionSummary | None:
     if f_tot < 0.0 or f_tot > 10000.0:
         return None
     rhr, max_hr = struct.unpack_from("<HH", payload, 66)
+    week: float | None = None
+    if len(payload) >= 76:
+        # The strap gives it twice: on its own, and as the first of seven, of which the others are
+        # what will be left of it on the days to come. Used only if both agree.
+        f_week = float(struct.unpack_from("<f", payload, 62)[0])
+        first_of_seven = float(struct.unpack_from("<f", payload, 72)[0])
+        if 0.0 <= f_week <= 10000.0 and abs(f_week - first_of_seven) <= 0.01:
+            week = round(f_week, 3)
     return HelioExertionSummary(
         exertion_score=round(f_tot, 3),
         aerobic_exertion=round(max(0.0, f_aero), 3),
         anaerobic_exertion=round(max(0.0, f_ana), 3),
         resting_hr_bpm=rhr if 30 <= rhr <= 140 else None,
         max_hr_bpm=max_hr if 100 <= max_hr <= 240 else None,
+        week_score=week,
     )
 
 

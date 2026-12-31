@@ -97,6 +97,15 @@ SENSORS: tuple[HelioSensorDescription, ...] = (
         value_fn=lambda s: s.exertion_score,
     ),
     HelioSensorDescription(
+        key="week_exertion_score",
+        name="7-Day Exertion",
+        icon="mdi:calendar-week",
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        requires_auth=True,
+        value_fn=lambda s: s.week_exertion_score,
+    ),
+    HelioSensorDescription(
         key="steps",
         name="Steps",
         native_unit_of_measurement="steps",

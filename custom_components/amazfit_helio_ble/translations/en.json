@@ -247,6 +247,9 @@
       "exertion_score": {
         "name": "Daily Exertion"
       },
+      "week_exertion_score": {
+        "name": "7-Day Exertion"
+      },
       "steps": {
         "name": "Steps"
       },
