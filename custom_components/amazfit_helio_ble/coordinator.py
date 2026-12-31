@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import deque
+from collections.abc import Awaitable, Callable
 import datetime as dt
 from datetime import timedelta
 import logging
@@ -1603,19 +1604,18 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 except Exception as err:
                     _LOGGER.debug("Stop haptic cleanup note: %s", err)
 
-    async def async_vibrate_wrist(self, duration_s: float = 2.5) -> None:
-        """Send an encrypted wrist haptic vibration pulse (Endpoint 0x001A) to the strap."""
-        if self._auth_key is None:
-            raise HomeAssistantError(
-                "A 16-byte local Bluetooth auth_key is required for wrist haptic alerts."
-            )
+    async def _async_on_strap[T](
+        self, work: Callable[[BleakClient, ZeppChunkCodec], Awaitable[T]], failed: str
+    ) -> T:
+        """Run `work` on the strap: over the live session, or over one opened for it when none is up.
 
+        A session of its own is closed again afterwards. `failed` begins the message when the link fails.
+        """
         if self._active_client and self._active_client.is_connected and self._active_codec:
             try:
-                await self._pulse_haptic_on_client(self._active_client, self._active_codec, duration_s)
+                return await work(self._active_client, self._active_codec)
             except (BleakError, OSError, RuntimeError) as err:
-                raise HomeAssistantError(f"Wrist haptic command failed: {err}") from err
-            return
+                raise HomeAssistantError(f"{failed}: {err or type(err).__name__}") from err
 
         async with self._lock:
             if self.paused_for_phone:
@@ -1623,10 +1623,9 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             # Re-check inside _lock in case the background stream finished connecting while we waited
             if self._active_client and self._active_client.is_connected and self._active_codec:
                 try:
-                    await self._pulse_haptic_on_client(self._active_client, self._active_codec, duration_s)
+                    return await work(self._active_client, self._active_codec)
                 except (BleakError, OSError, RuntimeError) as err:
-                    raise HomeAssistantError(f"Wrist haptic command failed: {err}") from err
-                return
+                    raise HomeAssistantError(f"{failed}: {err or type(err).__name__}") from err
 
             ble_device = self._get_ble_device()
             if ble_device is None:
@@ -1640,17 +1639,28 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 if self.paused_for_phone:
                     raise HomeAssistantError(LEFT_TO_PHONE)
                 codec = await self._setup_zepp_session(client, full_poll=False)
-                await self._pulse_haptic_on_client(client, codec, duration_s)
+                return await work(client, codec)
             except ConfigEntryAuthFailed as err:
                 self.entry.async_start_reauth(self.hass)
                 raise HomeAssistantError(str(err)) from err
             except (BleakError, OSError, RuntimeError, TimeoutError) as err:
                 if client is not None and is_missing_characteristic(err):
                     await async_reset_gatt_cache(client)
-                raise HomeAssistantError(f"Wrist haptic command failed: {err or type(err).__name__}") from err
+                raise HomeAssistantError(f"{failed}: {err or type(err).__name__}") from err
             finally:
                 if client is not None and client.is_connected:
                     try:
                         await client.disconnect()
                     except Exception:
                         pass
+
+    async def async_vibrate_wrist(self, duration_s: float = 2.5) -> None:
+        """Send an encrypted wrist haptic vibration pulse (Endpoint 0x001A) to the strap."""
+        if self._auth_key is None:
+            raise HomeAssistantError(
+                "A 16-byte local Bluetooth auth_key is required for wrist haptic alerts."
+            )
+        await self._async_on_strap(
+            lambda client, codec: self._pulse_haptic_on_client(client, codec, duration_s),
+            "Wrist haptic command failed",
+        )
