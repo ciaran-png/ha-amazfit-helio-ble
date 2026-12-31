@@ -1,13 +1,18 @@
-"""The messages of the strap's settings service, endpoint 0x000A.
+"""The strap's settings service, endpoint 0x000A: its messages, and the action that lists the settings.
 
 The messages marked as the strap's own are what a Helio Strap with firmware 3.3.6.5
-answered. The others are made up, to show where decoding stops.
+answered. The others are made up, to show where decoding stops. Nothing here is
+connected to anything, and every address and key is invented.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import sys
 from pathlib import Path
+from typing import Any
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -16,7 +21,19 @@ sys.path.insert(0, str(ROOT))
 
 pytest.importorskip("homeassistant")
 
+import voluptuous as vol
+from homeassistant.core import SupportsResponse
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+
+import custom_components.amazfit_helio_ble as integration
+from custom_components.amazfit_helio_ble import coordinator as co
 from custom_components.amazfit_helio_ble import protocol as pr
+from custom_components.amazfit_helio_ble.const import DOMAIN
+from custom_components.amazfit_helio_ble.models import HelioStrapState
+
+COMPONENT = ROOT / "custom_components" / "amazfit_helio_ble"
+FAKE_ADDRESS = "AA:BB:CC:00:11:22"
+ACTION = "read_strap_settings"
 
 BOOL, BYTE, SHORT, INT, TIME = 0x0B, 0x10, 0x01, 0x03, 0x30
 SHORT_LIST, BYTE_LIST, STRING = 0x02, 0x11, 0x20
@@ -530,3 +547,252 @@ def test_every_type_the_strap_sent_has_a_name() -> None:
         "byte_list",
     }
     assert 0x50 not in pr.CONFIG_TYPE_NAMES
+
+
+# --- the action that lists the settings -----------------------------------------------------------
+
+
+# What the strap answered to each request. The other groups were not read with constraints
+ANSWERS = {
+    "01": GROUPS,
+    "03 00 00 00": GROUP_00,
+    "03 00 0b 00": GROUP_0B,
+    "03 00 08 00": HEALTH,
+    "03 01 08 00": HEALTH_WITH_CONSTRAINTS,
+    "03 00 09 00": GROUP_09,
+    "03 00 0a 00": GROUP_0A,
+}
+GROUP_KEYS = {"group", "name", "version", "announced", "complete", "settings"} | {
+    "undecoded_hex",
+    "answer_hex",
+    "answer_with_allowed_values_hex",
+}
+SETTING_KEYS = {"code", "name", "type", "value"}
+LIMIT_KEYS = {"allowed", "min", "max"}
+
+
+class Strap:
+    """A strap that answers what the real one answered, and nothing where that is not known."""
+
+    def __init__(self, coord: co.HelioBleCoordinator) -> None:
+        self.coord = coord
+        self.answers = {_hex(asked): answer for asked, answer in ANSWERS.items()}
+        self.requests: list[bytes] = []
+
+    async def send(
+        self, _client: Any, _codec: Any, endpoint: int, payload: bytes, encrypt=None
+    ) -> None:
+        assert endpoint == pr.ENDPOINT_CONFIG
+        self.requests.append(payload)
+        answer = self.answers.get(payload)
+        if answer is not None:
+            self.coord._on_settings_payload(answer)
+
+
+@pytest.fixture
+def coord(monkeypatch: pytest.MonkeyPatch) -> co.HelioBleCoordinator:
+    """A coordinator with a live session to a strap that lists the settings endpoint."""
+    # A request the strap leaves unanswered is given up on at once
+    monkeypatch.setattr(co, "_SETTINGS_ANSWER_TIMEOUT_S", 0.02)
+    c = co.HelioBleCoordinator.__new__(co.HelioBleCoordinator)
+    c.state = HelioStrapState(address=FAKE_ADDRESS, name="Strap", fw_version="3.3.6.5")
+    c.address = FAKE_ADDRESS
+    c.hass = MagicMock()
+    c._auth_key = bytes(16)
+    c._lock = asyncio.Lock()
+    c._settings_lock = asyncio.Lock()
+    c._listed_endpoints = frozenset({pr.ENDPOINT_SERVICES, pr.ENDPOINT_CONFIG})
+    c._active_client = MagicMock(is_connected=True)
+    c._active_codec = MagicMock()
+    c.async_update_listeners = MagicMock()
+    c.strap = Strap(c)
+    c._send_zepp = c.strap.send
+    return c
+
+
+async def test_the_action_returns_every_group_the_strap_lists(coord) -> None:
+    result = await coord.async_read_strap_settings()
+    assert json.loads(json.dumps(result)) == result  # it can be given back as an answer
+    assert set(result) == {"firmware", "groups_hex", "groups"}
+    assert result["firmware"] == "3.3.6.5"
+    assert result["groups_hex"] == GROUPS.hex()
+    listed = [group["group"] for group in result["groups"]]
+    assert listed == ["0x00", "0x0B", "0x08", "0x09", "0x0A"]
+    for group in result["groups"]:
+        assert set(group) == GROUP_KEYS
+        assert group["complete"] is True and group["undecoded_hex"] == ""
+        assert len(group["settings"]) == group["announced"]
+        for setting in group["settings"]:
+            assert SETTING_KEYS <= set(setting) <= SETTING_KEYS | LIMIT_KEYS
+
+
+async def test_the_action_only_reads(coord) -> None:
+    await coord.async_read_strap_settings()
+    groups = (0x00, 0x0B, 0x08, 0x09, 0x0A)
+    reads = [bytes([0x03, flag, group, 0x00]) for group in groups for flag in (0, 1)]
+    assert coord.strap.requests == [_hex("01"), *reads]
+    assert {request[0] for request in coord.strap.requests} == {0x01, 0x03}
+    # What the strap holds is not shown on the switch by this, and not changed
+    assert coord.state.blood_oxygen_monitoring is None
+    coord.async_update_listeners.assert_not_called()
+
+
+async def test_the_health_group_comes_with_names_and_allowed_values(coord) -> None:
+    result = await coord.async_read_strap_settings()
+    health = result["groups"][2]
+    assert (health["group"], health["name"], health["version"]) == ("0x08", "health", 3)
+    assert health["announced"] == 31
+    assert health["answer_hex"] == HEALTH.hex()
+    assert health["answer_with_allowed_values_hex"] == HEALTH_WITH_CONSTRAINTS.hex()
+    by_code = {setting["code"]: setting for setting in health["settings"]}
+    assert list(by_code) == [f"0x{code:02X}" for code, _, _ in HEALTH_VALUES]
+    # The values are the ones of the answer without constraints
+    assert by_code["0x31"] == {
+        "code": "0x31",
+        "name": "spo2_all_day_monitoring",
+        "type": "bool",
+        "value": False,
+    }
+    assert by_code["0x32"] == {
+        "code": "0x32",
+        "name": "spo2_low_alert",
+        "type": "byte",
+        "value": 0,
+        "allowed": [0, 80, 85, 90],
+    }
+    assert by_code["0x52"] == {
+        "code": "0x52",
+        "name": "goals",
+        "type": "int",
+        "value": 8000,
+        "min": 2000,
+        "max": 30000,
+    }
+    assert by_code["0x55"]["min"] == 0 and by_code["0x55"]["max"] == 1440
+    assert by_code["0x42"] == {
+        "code": "0x42",
+        "name": "inactivity_warnings",
+        "type": "time",
+        "value": "08:00",
+    }
+    # What is not identified is listed without a name
+    unnamed = [code for code, setting in by_code.items() if setting["name"] is None]
+    assert unnamed == ["0x83", "0x15", "0x16", "0x17", "0x18", "0x71", "0x21", "0x22"]
+    assert by_code["0x18"]["allowed"] == [0, 1, 5, 10, 15, 30]
+
+
+async def test_a_group_that_was_read_without_constraints_only_is_still_listed(
+    coord,
+) -> None:
+    result = await coord.async_read_strap_settings()
+    other = result["groups"][3]
+    assert (other["group"], other["name"], other["version"]) == ("0x09", None, 1)
+    assert other["answer_hex"] == GROUP_09.hex()
+    assert other["answer_with_allowed_values_hex"] is None
+    assert [s["name"] for s in other["settings"]] == [None] * 11
+    assert other["settings"][1] == {
+        "code": "0x05",
+        "name": None,
+        "type": "short_list",
+        "value": [80, 100, 120, 140, 160, 180],
+    }
+    assert other["settings"][7]["value"] == []
+
+
+async def test_a_group_the_strap_does_not_answer_for_is_listed_empty(coord) -> None:
+    del coord.strap.answers[_hex("03 00 0a 00")]
+    result = await coord.async_read_strap_settings()
+    assert result["groups"][4] == {
+        "group": "0x0A",
+        "name": None,
+        "version": None,
+        "announced": None,
+        "complete": False,
+        "settings": [],
+        "undecoded_hex": "",
+        "answer_hex": None,
+        "answer_with_allowed_values_hex": None,
+    }
+
+
+async def test_what_the_action_cannot_decode_is_given_as_it_came(coord) -> None:
+    # Made up: the strap's answer with a setting of an unknown type between its two
+    made_up = _hex("04 01 0a 01 00 03  09 0b 01  77 50 aa  2d 0b 00")
+    coord.strap.answers[_hex("03 00 0a 00")] = made_up
+    # Made up too: an answer for another group than the one asked for is not decoded
+    coord.strap.answers[_hex("03 01 0a 00")] = HEALTH_WITH_CONSTRAINTS
+    group = (await coord.async_read_strap_settings())["groups"][4]
+    assert group["complete"] is False and group["announced"] == 3
+    assert [setting["code"] for setting in group["settings"]] == ["0x09"]
+    assert group["undecoded_hex"] == "7750aa2d0b00"
+    assert group["answer_hex"] == made_up.hex()
+    assert group["answer_with_allowed_values_hex"] == HEALTH_WITH_CONSTRAINTS.hex()
+    assert "allowed" not in group["settings"][0]
+
+
+async def test_the_action_says_why_it_has_nothing(coord) -> None:
+    del coord.strap.answers[_hex("01")]
+    with pytest.raises(HomeAssistantError, match="did not list its groups"):
+        await coord.async_read_strap_settings()
+    coord._listed_endpoints = frozenset({pr.ENDPOINT_SERVICES})
+    with pytest.raises(HomeAssistantError, match="no settings endpoint"):
+        await coord.async_read_strap_settings()
+    coord._auth_key = None
+    with pytest.raises(HomeAssistantError, match="need the strap's key"):
+        await coord.async_read_strap_settings()
+    assert coord.strap.requests == [_hex("01")]
+
+
+def _registered() -> tuple[MagicMock, Any, dict[str, Any]]:
+    """Set the integration up and return the action as Home Assistant was given it."""
+    hass = MagicMock()
+    hass.data = {}
+    assert asyncio.run(integration.async_setup(hass, {})) is True
+    for call in hass.services.async_register.call_args_list:
+        domain, name, handler = call.args
+        if (domain, name) == (DOMAIN, ACTION):
+            return hass, handler, call.kwargs
+    raise AssertionError(f"{ACTION} is not registered")
+
+
+def test_the_action_answers_and_takes_no_data() -> None:
+    _, _, registered = _registered()
+    assert registered["supports_response"] is SupportsResponse.ONLY
+    assert registered["schema"]({}) == {}
+    with pytest.raises(vol.Invalid):
+        registered["schema"]({"payload": "05 08"})
+
+
+def test_the_action_reads_the_strap_that_has_its_key_and_a_session() -> None:
+    hass, handler, _ = _registered()
+    with pytest.raises(ServiceValidationError, match="No Amazfit Helio Strap"):
+        asyncio.run(handler(MagicMock(data={})))
+
+    def strap(*, key: bool, live: bool) -> MagicMock:
+        answer = AsyncMock(return_value={"groups": []})
+        return MagicMock(
+            has_auth_key=key, has_live_session=live, async_read_strap_settings=answer
+        )
+
+    without_key = strap(key=False, live=False)
+    with_key = strap(key=True, live=False)
+    live = strap(key=True, live=True)
+    hass.data[DOMAIN] = {"a": without_key, "b": with_key}
+    assert asyncio.run(handler(MagicMock(data={}))) == {"groups": []}
+    with_key.async_read_strap_settings.assert_awaited_once()
+    hass.data[DOMAIN]["c"] = live
+    asyncio.run(handler(MagicMock(data={})))
+    live.async_read_strap_settings.assert_awaited_once()
+    with_key.async_read_strap_settings.assert_awaited_once()
+    without_key.async_read_strap_settings.assert_not_called()
+
+
+def test_the_action_is_described_where_home_assistant_looks_for_it() -> None:
+    services = (COMPONENT / "services.yaml").read_text().splitlines()
+    assert f"{ACTION}:" in services
+    for path in ("strings.json", "translations/en.json"):
+        text = json.loads((COMPONENT / path).read_text())["services"][ACTION]
+        assert text["name"] == "Read strap settings"
+        assert "only reads" in text["description"]
+    icons = json.loads((COMPONENT / "icons.json").read_text())["services"]
+    assert icons[ACTION]["service"].startswith("mdi:")

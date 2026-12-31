@@ -5,6 +5,9 @@
     },
     "reset_bluetooth_cache": {
       "service": "mdi:bluetooth-settings"
+    },
+    "read_strap_settings": {
+      "service": "mdi:tune"
     }
   }
 }

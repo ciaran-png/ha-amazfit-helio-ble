@@ -48,10 +48,14 @@ from .gatt_cache import (
 )
 from .models import HelioStrapState
 from .protocol import (
+    CONFIG_CMD_CAPABILITIES_REPLY,
     CONFIG_CMD_READ_REPLY,
     CONFIG_CMD_WRITE_REPLY,
     CONFIG_GROUP_HEALTH,
+    CONFIG_GROUP_NAMES,
+    CONFIG_SETTING_NAMES,
     CONFIG_TYPE_BOOL,
+    CONFIG_TYPE_NAMES,
     ENDPOINT_AUTH,
     ENDPOINT_BATTERY,
     ENDPOINT_CONFIG,
@@ -82,6 +86,8 @@ from .protocol import (
     ZeppAuthError,
     ZeppAuthSession,
     ZeppChunkCodec,
+    ZeppSettingsGroup,
+    build_config_capabilities_000a,
     build_config_read_000a,
     build_config_write_000a,
     build_find_band_001a,
@@ -94,6 +100,7 @@ from .protocol import (
     parse_ble_heart_rate_measurement,
     parse_breathing_rate_38,
     parse_config_ack_000a,
+    parse_config_capabilities_000a,
     parse_config_response_000a,
     parse_exertion_summary_0022,
     parse_latest_stress_13,
@@ -188,6 +195,53 @@ def _describe_failed_transfer(result: dict[str, Any]) -> str:
         f"{result['error']}; start reply {bytes(result['start_header'][:7]).hex() or 'none'}, "
         f"{len(result['packets'])} packets, closing reply {bytes(result['done_header'] or b'').hex() or 'none'}"
     )
+
+
+def _settings_answer(number: int, answer: bytes | None, with_constraints: bool) -> ZeppSettingsGroup | None:
+    """The answer to a read of a group, if it is one for that group and of that kind."""
+    group = parse_config_response_000a(answer) if answer else None
+    if group is None or group.group != number or group.with_constraints is not with_constraints:
+        return None
+    return group
+
+
+def _describe_settings_group(number: int, plain: bytes | None, constrained: bytes | None) -> dict[str, Any]:
+    """One group of the strap's settings for the research action: what was decoded, and both answers as they came.
+
+    The values are those of the answer without constraints, which is decoded furthest. The allowed
+    values come from the answer with constraints, for the settings that were decoded there too.
+    """
+    values = _settings_answer(number, plain, False)
+    limits = _settings_answer(number, constrained, True)
+    decoded = values or limits
+    names = CONFIG_SETTING_NAMES.get(number, {})
+    limit_of = {setting.code: setting for setting in limits.settings} if limits is not None else {}
+    settings: list[dict[str, Any]] = []
+    for setting in decoded.settings if decoded is not None else ():
+        entry: dict[str, Any] = {
+            "code": f"0x{setting.code:02X}",
+            "name": names.get(setting.code),
+            "type": CONFIG_TYPE_NAMES[setting.type],
+            "value": list(setting.value) if isinstance(setting.value, tuple) else setting.value,
+        }
+        limit = limit_of.get(setting.code)
+        if limit is not None and limit.type == setting.type:
+            if limit.allowed is not None:
+                entry["allowed"] = list(limit.allowed)
+            if limit.minimum is not None:
+                entry["min"], entry["max"] = limit.minimum, limit.maximum
+        settings.append(entry)
+    return {
+        "group": f"0x{number:02X}",
+        "name": CONFIG_GROUP_NAMES.get(number),
+        "version": decoded.version if decoded is not None else None,
+        "announced": decoded.announced if decoded is not None else None,
+        "complete": decoded is not None and decoded.complete,
+        "settings": settings,
+        "undecoded_hex": decoded.undecoded.hex() if decoded is not None else "",
+        "answer_hex": plain.hex() if plain else None,
+        "answer_with_allowed_values_hex": constrained.hex() if constrained else None,
+    }
 
 
 def _build_4b_ts(when: dt.datetime) -> bytes:
@@ -1807,3 +1861,33 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
                 "The strap acknowledged the change, but still reports blood oxygen monitoring "
                 f"{'on' if confirmed else 'off'}."
             )
+
+    async def async_read_strap_settings(self) -> dict[str, Any]:
+        """Protocol-research helper: every group of settings the strap lists, as it answers them. It only reads."""
+        if self._auth_key is None:
+            raise HomeAssistantError("The strap's settings need the strap's key (auth_key).")
+        return await self._async_on_strap(self._read_all_settings, "Reading the strap's settings failed")
+
+    async def _read_all_settings(self, client: BleakClient, codec: ZeppChunkCodec) -> dict[str, Any]:
+        """Ask for the groups, then read each one whole, without constraints and with them."""
+        if ENDPOINT_CONFIG not in self._listed_endpoints:
+            raise HomeAssistantError("The strap's service directory lists no settings endpoint (0x000A).")
+        listed = await self._settings_request(
+            client, codec, build_config_capabilities_000a(), CONFIG_CMD_CAPABILITIES_REPLY
+        )
+        numbers = parse_config_capabilities_000a(listed) if listed is not None else None
+        if listed is None or numbers is None:
+            raise HomeAssistantError("The strap did not list its groups of settings.")
+        groups: list[dict[str, Any]] = []
+        for number in numbers:
+            answers = [
+                await self._settings_request(
+                    client,
+                    codec,
+                    build_config_read_000a(number, with_constraints=with_constraints),
+                    CONFIG_CMD_READ_REPLY,
+                )
+                for with_constraints in (False, True)
+            ]
+            groups.append(_describe_settings_group(number, *answers))
+        return {"firmware": self.state.fw_version, "groups_hex": listed.hex(), "groups": groups}

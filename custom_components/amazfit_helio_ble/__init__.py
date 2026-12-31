@@ -40,6 +40,7 @@ CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 SERVICE_DUMP_SENSOR_LOG = "dump_sensor_log"
 SERVICE_RESET_BLUETOOTH_CACHE = "reset_bluetooth_cache"
+SERVICE_READ_STRAP_SETTINGS = "read_strap_settings"
 ATTR_HOURS = "hours"
 ATTR_DTYPE = "dtype"
 ATTR_TIMEOUT = "timeout"
@@ -99,6 +100,23 @@ async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
         SERVICE_RESET_BLUETOOTH_CACHE,
         _handle_reset_bluetooth_cache,
         schema=vol.Schema({}),
+    )
+
+    async def _handle_read_strap_settings(call: ServiceCall) -> ServiceResponse:
+        coordinators: list[HelioBleCoordinator] = list(hass.data.get(DOMAIN, {}).values())
+        if not coordinators:
+            raise ServiceValidationError("No Amazfit Helio Strap is set up.")
+        # With more than one strap configured: the one with a live session, else the first that has its key
+        with_key = [c for c in coordinators if c.has_auth_key] or coordinators
+        coordinator = next((c for c in with_key if c.has_live_session), with_key[0])
+        return await coordinator.async_read_strap_settings()
+
+    hass.services.async_register(
+        DOMAIN,
+        SERVICE_READ_STRAP_SETTINGS,
+        _handle_read_strap_settings,
+        schema=vol.Schema({}),
+        supports_response=SupportsResponse.ONLY,
     )
     return True
 

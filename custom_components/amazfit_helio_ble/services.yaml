@@ -26,3 +26,5 @@ dump_sensor_log:
           mode: box
 
 reset_bluetooth_cache:
+
+read_strap_settings:
