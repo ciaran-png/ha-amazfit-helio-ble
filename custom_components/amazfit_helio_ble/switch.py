@@ -1,4 +1,4 @@
-"""Switches: the live 1 Hz heart-rate stream, and leaving the strap to the phone app for a while."""
+"""Switches: the live 1 Hz heart-rate stream, leaving the strap to the phone app, and its blood oxygen monitoring."""
 from __future__ import annotations
 
 from typing import Any
@@ -23,6 +23,8 @@ async def async_setup_entry(
     entities: list[SwitchEntity] = [HelioContinuousHeartRateSwitch(coordinator)]
     if coordinator.has_auth_key:  # without the key Home Assistant is no hindrance to the phone
         entities.append(HelioPhonePauseSwitch(coordinator))
+        # The strap's settings are behind the session its key opens
+        entities.append(HelioBloodOxygenMonitoringSwitch(coordinator))
     async_add_entities(entities)
 
 
@@ -66,3 +68,32 @@ class HelioPhonePauseSwitch(HelioBleEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         self.coordinator.async_resume_after_phone()
+
+
+class HelioBloodOxygenMonitoringSwitch(HelioBleEntity, SwitchEntity):
+    """The strap's own setting for taking blood oxygen readings through the day.
+
+    The strap takes blood oxygen readings through the day only while this is on. Unavailable until
+    the strap has said what the setting is, and for a strap that has no such setting.
+    """
+
+    _attr_name = "Blood Oxygen Monitoring"
+    _attr_icon = "mdi:water-check"
+    _attr_entity_category = EntityCategory.CONFIG
+
+    def __init__(self, coordinator: HelioBleCoordinator) -> None:
+        super().__init__(coordinator, "blood_oxygen_monitoring")
+
+    @property
+    def available(self) -> bool:
+        return super().available and self.coordinator.state.blood_oxygen_monitoring is not None
+
+    @property
+    def is_on(self) -> bool | None:
+        return self.coordinator.state.blood_oxygen_monitoring
+
+    async def async_turn_on(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_blood_oxygen_monitoring(True)
+
+    async def async_turn_off(self, **kwargs: Any) -> None:
+        await self.coordinator.async_set_blood_oxygen_monitoring(False)

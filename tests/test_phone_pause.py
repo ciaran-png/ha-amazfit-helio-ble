@@ -229,7 +229,8 @@ async def test_only_with_a_key_there_is_something_to_let_go_of(key: bytes | None
     coord._auth_key = key
     entry = SimpleNamespace(entry_id="one")
     await switch.async_setup_entry(SimpleNamespace(data={DOMAIN: {"one": coord}}), entry, added.extend)
-    assert [type(entity) for entity in added] == [switch.HelioContinuousHeartRateSwitch] + [switch.HelioPhonePauseSwitch] * bool(key)
+    with_a_key = [switch.HelioPhonePauseSwitch, switch.HelioBloodOxygenMonitoringSwitch]
+    assert [type(entity) for entity in added] == [switch.HelioContinuousHeartRateSwitch] + with_a_key * bool(key)
 
 
 async def test_a_buzz_does_not_take_the_strap_from_the_phone(monkeypatch: pytest.MonkeyPatch, timers: Timers) -> None:

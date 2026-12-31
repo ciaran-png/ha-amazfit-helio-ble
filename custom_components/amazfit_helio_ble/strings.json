@@ -342,6 +342,9 @@
       },
       "phone_pause": {
         "name": "Pause for Phone App"
+      },
+      "blood_oxygen_monitoring": {
+        "name": "Blood Oxygen Monitoring"
       }
     }
   },

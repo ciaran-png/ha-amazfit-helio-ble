@@ -52,6 +52,8 @@ class HelioStrapState:
     skin_temperature_c: float | None = None
     # Newest reading of the blood oxygen log; read only while its sensor is enabled
     blood_oxygen_pct: int | None = None
+    # The strap's own setting for taking blood oxygen readings through the day; None while it is not known
+    blood_oxygen_monitoring: bool | None = None
     # The newest night the strap has analysed, and the averages of its other logs over that night.
     last_night: HelioSleepNight | None = None
     night_skin_temperature_c: float | None = None
