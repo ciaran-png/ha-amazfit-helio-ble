@@ -292,3 +292,26 @@ async def test_a_connection_that_fails_to_close_does_not_fail_the_switch(timers:
     coord._poll_client = SimpleNamespace(disconnect=AsyncMock(side_effect=co.BleakError("gone already")))
     await coord.async_pause_for_phone()
     assert coord.paused_for_phone
+
+
+@pytest.mark.parametrize(("since_last_look", "asked"), [(60, False), (1800, True)])
+async def test_a_reconnect_reads_the_night_only_when_a_look_is_due(
+    since_last_look: int, asked: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Links that drop within minutes never reach the periodic refresh, and the night stayed as first read."""
+    coord, seen = _coordinator(streaming=True), []
+    coord.state.last_night = object()
+    coord._last_night_check = co.time.time() - since_last_look
+    coord._async_handle_session_error = AsyncMock(return_value=5.0)
+
+    async def session(client, **options):
+        seen.append(options["night_logs"])
+        coord._stopping = True
+        raise co.BleakError("not connected")
+
+    coord._setup_zepp_session = session
+    monkeypatch.setattr(co, "establish_connection", AsyncMock(return_value=Strap()))
+    monkeypatch.setattr(co.asyncio, "sleep", AsyncMock())
+    async with asyncio.timeout(5):
+        await coord._run_continuous_stream()
+    assert seen == [asked]

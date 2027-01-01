@@ -373,7 +373,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
         self._rr_window: deque[tuple[float, float]] = deque()
         self._last_sleep_push_mono: float = float("-inf")
-        self._last_night_check_mono: float = float("-inf")
+        self._last_night_check: float = float("-inf")
         self._night_attempts: int = 0
         # When the newest skin temperature minute was logged, and its value
         self._skin_temperature: tuple[dt.datetime, float] | None = None
@@ -875,14 +875,17 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
             reading = self._blood_oxygen = None
         self.state.blood_oxygen_pct = reading[1] if reading is not None else None
 
+    def _night_check_due(self) -> bool:
+        """Wall time: the monotonic clock stands still while the computer sleeps, often all night."""
+        return not 0 <= time.time() - self._last_night_check < _NIGHT_CHECK_INTERVAL_S
+
     async def _poll_last_night(self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime) -> None:
         """Look for the newest night now and then, and read what is still missing of it.
 
         A read that fails is tried again at the next poll, a few times at most: the logs are long,
         and every read costs the strap battery.
         """
-        mono = time.monotonic()
-        if mono - self._last_night_check_mono < _NIGHT_CHECK_INTERVAL_S:
+        if not self._night_check_due():
             return
         self._night_attempts += 1
         done = False
@@ -891,7 +894,7 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
         finally:
             # Also when the link dropped part-way: a poor link is not asked again on every poll
             if done or self._night_attempts >= _NIGHT_MAX_ATTEMPTS:
-                self._last_night_check_mono = mono
+                self._last_night_check = time.time()
                 self._night_attempts = 0
 
     async def _read_last_night(self, client: BleakClient, codec: ZeppChunkCodec, now: dt.datetime) -> bool:
@@ -1636,10 +1639,13 @@ class HelioBleCoordinator(DataUpdateCoordinator[HelioStrapState]):
 
                     codec: ZeppChunkCodec | None = None
                     if self._auth_key is not None:
-                        # Once a night is on show its logs wait for the periodic refresh, so that a
-                        # reconnect brings the live stream back without reading them first
+                        # Once a night is on show its logs wait until the next look is due, so that most
+                        # reconnects bring the live stream back without reading them first. Not for the
+                        # periodic refresh: links can be too short to ever reach one.
                         codec = await self._setup_zepp_session(
-                            client, full_poll=True, night_logs=self.state.last_night is None
+                            client,
+                            full_poll=True,
+                            night_logs=self.state.last_night is None or self._night_check_due(),
                         )
                         self._active_codec = codec
 

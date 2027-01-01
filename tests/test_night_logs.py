@@ -233,7 +233,7 @@ def strap() -> Strap:
 def coord(strap: Strap, monkeypatch: pytest.MonkeyPatch) -> co.HelioBleCoordinator:
     c = co.HelioBleCoordinator.__new__(co.HelioBleCoordinator)
     c.state = HelioStrapState(address="AA:BB:CC:00:11:22")
-    c._last_night_check_mono, c._night_attempts = float("-inf"), 0
+    c._last_night_check, c._night_attempts = float("-inf"), 0
     c._night, c._night_values, c._night_logs_due = None, {}, set()
     c._skin_temperature = None
     c._4b_unsettled = False
@@ -241,7 +241,9 @@ def coord(strap: Strap, monkeypatch: pytest.MonkeyPatch) -> co.HelioBleCoordinat
     c.async_update_listeners = MagicMock()
     c._fetch_4b_transaction = strap.fetch
     c.clock = 10_000.0
-    monkeypatch.setattr(co.time, "monotonic", lambda: c.clock)
+    monkeypatch.setattr(co.time, "time", lambda: c.clock)
+    # A computer that sleeps: this clock stands still meanwhile
+    monkeypatch.setattr(co.time, "monotonic", lambda: 10_000.0)
     return c
 
 
@@ -269,6 +271,18 @@ def test_a_night_is_read_once_and_its_figures_come_from_the_night_only(coord, st
     assert strap.reads == ALL_LOGS  # nothing within the half hour
     _poll(coord, 1800)
     assert strap.reads == [*ALL_LOGS, SLEEP]  # unchanged night: only the record itself
+
+
+def test_the_next_look_is_due_by_wall_time(coord) -> None:
+    assert coord._night_check_due()
+    _poll(coord)
+    assert not coord._night_check_due()
+    coord.clock += 1799
+    assert not coord._night_check_due()
+    coord.clock += 1
+    assert coord._night_check_due()
+    coord.clock = 5_000.0  # the clock was set back
+    assert coord._night_check_due()
 
 
 def test_only_the_damaged_log_is_read_again(coord, strap) -> None:

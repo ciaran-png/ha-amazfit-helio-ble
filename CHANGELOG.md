@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.1, 2027-01-01
+
+- **The sleep sensors no longer stay at the first few minutes of a night.** The half hour between two looks at the strap's sleep record was counted with a clock that stands still while the computer sleeps. On a laptop that slept through the night, `Sleep Duration` showed 21 minutes until well after waking. It now goes by wall time.
+- After a reconnect the sleep record is read too when a look is due. Before, only the periodic refresh read it, and a link that keeps dropping within a few minutes never got that far.
+- Seen on the strap: the same night then read 413 minutes, matching the strap's own minute log.
+
 ## 0.6.0, 2026-12-30
 
 - **The strap's own settings, as switches and selects.** The strap takes some readings only while a setting in its own memory is on. On the strap this was developed on, all-day blood oxygen was off and its log was empty. New on the device page, under *Configuration*:
